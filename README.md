@@ -14,6 +14,8 @@ This code has been copied over from the Javascript [RBush](https://github.com/mo
 [![Build status](https://github.com/XLibur/RBush/actions/workflows/build.yml/badge.svg)](https://github.com/XLibur/RBush/actions)
 [![License](https://img.shields.io/github/license/XLibur/RBush)](LICENSE)
 
+**[Live demo](https://xlibur.github.io/RBush/)**: interactive visualizations of bulk loading, range search, nearest neighbours and collision detection, running this library in the browser on .NET WebAssembly. Source in [`site/`](site/README.md).
+
 > **Note:** This repository is a fork of [viceroypenguin/RBush](https://github.com/viceroypenguin/RBush) (`master` branch).
 
 ## Install
