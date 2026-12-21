@@ -7,6 +7,11 @@ namespace RBush;
 /// <remarks>
 /// The tree stores each item's envelope when the item is added, so the delegate is
 /// called on insert, delete, lookup and validation, not during searches.
+/// <para>
+/// Build a tree with <see cref="RBushFactory"/> or with a constructor that takes the
+/// accessor. A constructor without one uses <see langword="default"/>, which has no
+/// delegate, so the first insert throws <see cref="InvalidOperationException"/>.
+/// </para>
 /// </remarks>
 /// <typeparam name="T">The type of items in the tree.</typeparam>
 public readonly struct DelegateAccessor<T> : IEnvelopeAccessor<T>, IEquatable<DelegateAccessor<T>>

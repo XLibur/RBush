@@ -507,18 +507,11 @@ public partial class RBush<T, TAccessor> : ISpatialDatabase<T>, ISpatialIndex<T>
 	public IReadOnlyList<T> Knn(int k, double x, double y, double? maxDistance = null, Func<T, bool>? predicate = null)
 	{
 		// The best-first walk needs a position key per item; a tree too deep to encode
-		// one (only possible with a tiny node size and a huge tree) uses a scan instead.
+		// one (only possible with a tiny node size and a huge tree) scans every item
+		// instead. Search() lists items depth-first, so ties keep the same order.
 		if (KnnSearch(k, x, y, maxDistance, predicate) is { } nearest)
 			return nearest;
 
-		var items = maxDistance == null
-			? Search()
-			: Search(new Envelope(
-				MinX: x - maxDistance.Value,
-				MinY: y - maxDistance.Value,
-				MaxX: x + maxDistance.Value,
-				MaxY: y + maxDistance.Value));
-
-		return NearestSelector.Select(items, _accessor, k, x, y, maxDistance, predicate);
+		return NearestSelector.Select(Search(), _accessor, k, x, y, maxDistance, predicate);
 	}
 }

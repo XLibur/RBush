@@ -409,8 +409,6 @@ public partial class RBush<T, TAccessor>
 		}
 	}
 
-	// Sorts entries by min x and by min y, keeps the axis whose candidate splits have
-	// the smaller total margin, and returns the best split index along it.
 	// Puts values[order[i]] at position i, following each cycle of the permutation.
 	// order is used as scratch and is left as the identity.
 	private static void Permute(Span<LeafEntry> values, Span<int> order)
@@ -435,6 +433,8 @@ public partial class RBush<T, TAccessor>
 		}
 	}
 
+	// Sorts entries by min x and by min y, keeps the axis whose candidate splits have
+	// the smaller total margin, and returns the best split index along it.
 	private int SortAndSplit<TValue>(Span<Envelope> keys, Span<TValue> values)
 	{
 		keys.Sort(values, default(EnvelopeOrder.ByMinX));
