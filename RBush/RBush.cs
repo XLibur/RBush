@@ -377,7 +377,8 @@ public partial class RBush<T, TAccessor> : ISpatialDatabase<T>, ISpatialIndex<T>
 	// Reads every envelope once, checking items and envelopes before the tree changes.
 	private Envelope[] ReadEnvelopes(T[] data, string paramName)
 	{
-		var envelopes = new Envelope[data.Length];
+		// Every element is written below, so the array need not be zeroed.
+		var envelopes = GC.AllocateUninitializedArray<Envelope>(data.Length);
 		for (var i = 0; i < data.Length; i++)
 		{
 			var item = data[i];
