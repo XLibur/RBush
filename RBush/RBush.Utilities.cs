@@ -530,12 +530,11 @@ public partial class RBush<T, TAccessor>
 	#endregion
 
 	#region BuildTree
-	// data and envelopes are private copies made by BulkLoad, so they can be
-	// reordered in place. envelopes[i] is always the envelope of data[i].
-	//
-	// The partial ordering moves small keys, not the items and envelopes: a key holds
-	// no references, so a swap needs no GC write barrier, and it is 24 bytes rather
-	// than 40. Each leaf then reads its items and envelopes once, by index.
+	// data and envelopes are read, never changed: envelopes[i] is the envelope of
+	// data[i]. The partial ordering moves small keys, not the items and envelopes:
+	// a key holds no references, so a swap needs no GC write barrier, and it is
+	// 24 bytes rather than 40. keys[j].Index maps sorted position j back to data
+	// and envelopes, and each leaf reads its items and envelopes once, through it.
 	private Node BuildTree(T[] data, Envelope[] envelopes)
 	{
 		// Every element is written below, so the array need not be zeroed.
@@ -563,9 +562,9 @@ public partial class RBush<T, TAccessor>
 		return height;
 	}
 
-	// Builds the subtree for data[start..start+count). Instead of sorting, the range is
-	// partially ordered in place (OMT with multi-select): only the slice boundaries are
-	// put in order, the contents of each slice are left unordered.
+	// Builds the subtree for the items that keys[start..start+count) point to. Instead
+	// of sorting, the keys are partially ordered in place (OMT with multi-select): only
+	// the slice boundaries are put in order, the contents of each slice are left unordered.
 	private Node BuildNodes(T[] data, Envelope[] envelopes, SortKey[] keys, int start, int count, int height, int maxEntries)
 	{
 		if (count <= maxEntries)
@@ -616,10 +615,10 @@ public partial class RBush<T, TAccessor>
 	private static double Key(in SortKey key, bool byX) =>
 		byX ? key.MinX : key.MinY;
 
-	// Reorders data[left..right] so that every multiple-of-n offset from left is a
-	// boundary: all items before it have a key <= and all items after a key >=.
+	// Reorders keys[left..right] so that every multiple-of-n offset from left is a
+	// boundary: all keys before it are <= and all keys after it are >=.
 	// Uses an explicit stack, so no recursion depth issues.
-	private static void MultiSelect(SortKey[] data, int left, int right, int n, bool byX)
+	private static void MultiSelect(SortKey[] keys, int left, int right, int n, bool byX)
 	{
 		var stack = new Stack<(int Left, int Right)>();
 		stack.Push((left, right));
@@ -631,7 +630,7 @@ public partial class RBush<T, TAccessor>
 				continue;
 
 			var mid = left + (int)Math.Ceiling((right - left) / (double)n / 2) * n;
-			Select(data, mid, left, right, byX);
+			Select(keys, mid, left, right, byX);
 
 			stack.Push((left, mid));
 			stack.Push((mid, right));
@@ -639,27 +638,27 @@ public partial class RBush<T, TAccessor>
 	}
 
 	// Quickselect with a three-way partition (robust against many equal keys):
-	// afterwards data[k] holds the item that a full sort would put there.
-	private static void Select(SortKey[] data, int k, int left, int right, bool byX)
+	// afterwards keys[k] holds the key that a full sort would put there.
+	private static void Select(SortKey[] keys, int k, int left, int right, bool byX)
 	{
 		while (right > left)
 		{
-			var pivot = MedianOfThree(data, left, right, byX);
+			var pivot = MedianOfThree(keys, left, right, byX);
 			var lt = left;
 			var gt = right;
 			var i = left;
 			while (i <= gt)
 			{
-				var c = Key(data[i], byX).CompareTo(pivot);
+				var c = Key(keys[i], byX).CompareTo(pivot);
 				if (c < 0)
 				{
-					(data[lt], data[i]) = (data[i], data[lt]);
+					(keys[lt], keys[i]) = (keys[i], keys[lt]);
 					lt++;
 					i++;
 				}
 				else if (c > 0)
 				{
-					(data[i], data[gt]) = (data[gt], data[i]);
+					(keys[i], keys[gt]) = (keys[gt], keys[i]);
 					gt--;
 				}
 				else
@@ -677,11 +676,11 @@ public partial class RBush<T, TAccessor>
 		}
 	}
 
-	private static double MedianOfThree(SortKey[] data, int left, int right, bool byX)
+	private static double MedianOfThree(SortKey[] keys, int left, int right, bool byX)
 	{
-		var a = Key(data[left], byX);
-		var b = Key(data[left + ((right - left) >> 1)], byX);
-		var c = Key(data[right], byX);
+		var a = Key(keys[left], byX);
+		var b = Key(keys[left + ((right - left) >> 1)], byX);
+		var c = Key(keys[right], byX);
 		if (a.CompareTo(b) > 0) (a, b) = (b, a);
 		if (b.CompareTo(c) > 0) b = c;
 		return a.CompareTo(b) > 0 ? a : b;
