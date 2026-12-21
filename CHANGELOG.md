@@ -28,9 +28,9 @@
   - `Search(Envelope)`, 1,000 windows: 14% faster for class items and 35% faster for struct items.
   - `Search()` of every item: 5% faster (16% faster with 10,000 items).
   - `Delete`: 11% faster. `Knn` with a predicate: 13% faster.
-  - Unchanged: `Knn` with k = 10, `Knn` with `maxDistance`, and inserting into a bulk-loaded tree.
-- **`BulkLoad` is about 10% slower.** It reads each envelope once, through the accessor, and partially sorts the items together with their envelopes.
-- **Memory cost.** Each stored item takes 32 more bytes, for its envelope. A tree of 100,000 class items holds 54 bytes per item when bulk-loaded (was 27) and 76 bytes per item when built by `Insert` (was 35), not counting the items. `BulkLoad` allocates about 2.5 times as much as before (4.1 MB to 10.0 MB for 100,000 items). `Insert` of class items allocates 10% more, and `Insert` of struct items allocates 16% less.
+  - Unchanged: `Knn` with k = 10 and `Knn` with `maxDistance`.
+- **`BulkLoad` is 24% to 46% faster.** It reads each envelope once, through the accessor, then partially sorts small keys (min x, min y and an index) that hold no references, so no item or envelope moves until its leaf is built. 100,000 items: 55.9 ms to 30.1 ms; 10,000 items: 3.2 ms to 2.4 ms. Inserting into a bulk-loaded tree is 34% to 45% faster.
+- **Memory cost.** Each stored item takes 32 more bytes, for its envelope. A tree of 100,000 class items holds 54 bytes per item when bulk-loaded (was 27) and 76 bytes per item when built by `Insert` (was 35), not counting the items. `BulkLoad` allocates about 3 times as much as before (4.1 MB to 11.8 MB for 100,000 items), most of it temporary. `Insert` of class items allocates 10% more, and `Insert` of struct items allocates 16% less.
 
 ## v5.0.0 - 2026-10-31
 
