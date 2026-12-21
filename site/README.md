@@ -12,7 +12,7 @@ Requires the .NET 10 SDK, Node 22 or later, and pnpm.
 ```sh
 cd site/web
 pnpm install
-pnpm dev     # publishes RBush.Wasm into public/_framework on first run, then starts Vite
+pnpm dev     # publishes RBush.Wasm into .wasm-publish/ on first run, then starts Vite
 pnpm wasm    # rebuild the .NET side after changing RBush or RBush.Wasm
 pnpm build   # full production build into dist/
 ```
