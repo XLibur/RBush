@@ -48,6 +48,52 @@ applications. Higher value means faster insertion and slower search, and vice ve
 var tree = new RBush<Point>(maxEntries: 16)
 ```
 
+### Items That Do Not Implement ISpatialData
+
+`RBush<T>` needs items that implement `ISpatialData`. For other items, such as types you do not own or plain structs, use `RBush<T, TAccessor>` with an accessor that reads each item's envelope. `RBush<T>` is itself `RBush<T, SpatialDataAccessor<T>>`.
+
+The quickest way is a lambda:
+
+```csharp
+var roads = RBushFactory.Create((Road r) => r.Bounds);
+var loaded = RBushFactory.Create(roadList, r => r.Bounds); // bulk-loaded
+```
+
+For the best speed, write a struct accessor. The tree is compiled for each struct accessor, so the call is inlined:
+
+```csharp
+readonly struct RoadEnvelope : IEnvelopeAccessor<Road>
+{
+  public Envelope GetEnvelope(in Road item) => item.Bounds;
+}
+
+var tree = new RBush<Road, RoadEnvelope>();
+var loaded = RBushFactory.Create(roadList, new RoadEnvelope()); // both types inferred
+```
+
+An accessor can hold state. This tree indexes plain `int` ids, stored without boxing:
+
+```csharp
+readonly struct ById(IReadOnlyDictionary<int, Envelope> boxes) : IEnvelopeAccessor<int>
+{
+  public Envelope GetEnvelope(in int id) => boxes[id];
+}
+
+var tree = new RBush<int, ById>(new ById(boxes));
+```
+
+The tree reads an item's envelope once, when the item is added, and stores it next to the item. Searches and nearest-neighbour queries read the stored envelopes, so a lambda accessor does not slow them down. The accessor must return the same envelope for as long as the item is in the tree. `Validate()` reports an item whose envelope changed.
+
+To give the tree type a short name, use an alias or a subclass:
+
+```csharp
+global using RoadTree = RBush.RBush<Road, RoadEnvelope>;
+// or
+sealed class RoadTree() : RBush<Road, RoadEnvelope>;
+```
+
+`RBushFactory` is not named `RBush` because a class with the namespace's name cannot be called as `RBush.Create` from code that has `using RBush;`.
+
 ### Adding Data
 
 Insert an item:
@@ -141,7 +187,7 @@ RBushStats stats = tree.GetStats(); // Count, Height, NodeCount, LeafCount, MaxE
 int capacity = tree.MaxEntries;     // the node capacity in use, after the minimum of 4 is applied
 ```
 
-`Validate` walks the whole tree. It finds stale node envelopes, which happen when an item's envelope changes while the item is in the tree.
+`Validate` walks the whole tree. It finds an item whose envelope changed while the item was in the tree, because the envelope no longer matches the one the tree stored.
 
 ## Thread Safety
 

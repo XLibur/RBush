@@ -3,31 +3,43 @@ using System.Diagnostics.CodeAnalysis;
 namespace RBush;
 
 /// <summary>
-/// An implementation of the R-tree data structure for 2-d spatial indexing.
+/// An implementation of the R-tree data structure for 2-d spatial indexing, for items
+/// whose envelope is read by an accessor.
 /// </summary>
 /// <remarks>
 /// <para>
+/// Use <see cref="RBush{T}"/> for items that implement <see cref="ISpatialData"/>.
+/// Use this type for other items, with a struct that implements
+/// <see cref="IEnvelopeAccessor{T}"/>, or create one from a lambda with
+/// <see cref="RBushFactory"/>.
+/// </para>
+/// <para>
 /// <b>Thread safety:</b> any number of threads may call the search methods
-/// (<c>Search</c> and the <c>Knn</c> extension) at the same time, provided
-/// no thread is modifying the tree. <see cref="Insert(T)"/>,
-/// <see cref="BulkLoad(IEnumerable{T})"/>, <see cref="Delete(T)"/> and
+/// (<c>Search</c>, <c>SearchContained</c>, <c>SearchCount</c>, <c>Any</c> and
+/// <c>Knn</c>) at the same time, provided no thread is modifying the tree.
+/// <see cref="Insert(T)"/>, <see cref="BulkLoad(IEnumerable{T})"/>,
+/// <see cref="Delete(T)"/>, <see cref="Update(T, in Envelope)"/> and
 /// <see cref="Clear"/> need exclusive access: do not call them concurrently
 /// with each other or with a search.
 /// </para>
 /// <para>
-/// An item's <see cref="ISpatialData.Envelope"/> must not change while the item
-/// is in the tree. To move an item, delete it, change it, and insert it again.
+/// The tree stores each item's envelope when the item is added. The envelope must
+/// not change while the item is in the tree. To move an item, use
+/// <see cref="Update(T, in Envelope)"/>, or delete it, change it and insert it again.
 /// </para>
 /// </remarks>
 /// <typeparam name="T">The type of elements in the index.</typeparam>
-public partial class RBush<T> : ISpatialDatabase<T>, ISpatialIndex<T> where T : ISpatialData
+/// <typeparam name="TAccessor">Reads the envelope of an element.</typeparam>
+public partial class RBush<T, TAccessor> : ISpatialDatabase<T>, ISpatialIndex<T>, IKnnSource<T>
+	where TAccessor : struct, IEnvelopeAccessor<T>
 {
-	private const int DefaultMaxEntries = 9;
-	private const int MinimumMaxEntries = 4;
+	private protected const int DefaultMaxEntries = 9;
+	private protected const int MinimumMaxEntries = 4;
 	private const int MinimumMinEntries = 2;
 	private const double DefaultFillFactor = 0.4;
 
 	private readonly IEqualityComparer<T> _comparer;
+	private readonly TAccessor _accessor;
 	private readonly int _minEntries;
 
 	/// <summary>
@@ -41,33 +53,40 @@ public partial class RBush<T> : ISpatialDatabase<T>, ISpatialIndex<T> where T : 
 	public ref readonly Envelope Envelope => ref Root.Envelope;
 
 	/// <summary>
-	/// Initializes a new instance of the <see cref="RBush{T}"/> that is
-	/// empty and has the default tree width and default <see cref="IEqualityComparer{T}"/>.
+	/// Initializes an empty tree with the default node size, the default
+	/// <see cref="IEqualityComparer{T}"/> and a default <typeparamref name="TAccessor"/>.
 	/// </summary>
 	public RBush()
-		: this(DefaultMaxEntries, EqualityComparer<T>.Default) { }
+		: this(accessor: default, DefaultMaxEntries, comparer: null) { }
 
 	/// <summary>
-	/// Initializes a new instance of the <see cref="RBush{T}"/> that is
-	/// empty and has a custom max number of elements per tree node
-	/// and default <see cref="IEqualityComparer{T}"/>.
+	/// Initializes an empty tree with a custom node size, the default
+	/// <see cref="IEqualityComparer{T}"/> and a default <typeparamref name="TAccessor"/>.
 	/// </summary>
-	/// <param name="maxEntries"></param>
+	/// <param name="maxEntries">The most children a node may hold; raised to at least 4.</param>
 	public RBush(int maxEntries)
-		: this(maxEntries, EqualityComparer<T>.Default) { }
+		: this(accessor: default, maxEntries, comparer: null) { }
 
 	/// <summary>
-	/// Initializes a new instance of the <see cref="RBush{T}"/> that is
-	/// empty and has a custom max number of elements per tree node
-	/// and a custom <see cref="IEqualityComparer{T}"/>.
+	/// Initializes an empty tree with a custom node size, a custom
+	/// <see cref="IEqualityComparer{T}"/> and a default <typeparamref name="TAccessor"/>.
 	/// </summary>
-	/// <param name="maxEntries"></param>
-	/// <param name="comparer"></param>
+	/// <param name="maxEntries">The most children a node may hold; raised to at least 4.</param>
+	/// <param name="comparer">The equality comparer used to find items to delete.</param>
+	/// <exception cref="ArgumentNullException"><paramref name="comparer"/> is <see langword="null"/>.</exception>
 	public RBush(int maxEntries, IEqualityComparer<T> comparer)
-	{
-		ArgumentNullException.ThrowIfNull(comparer);
+		: this(accessor: default, maxEntries, comparer ?? throw new ArgumentNullException(nameof(comparer))) { }
 
-		_comparer = comparer;
+	/// <summary>
+	/// Initializes an empty tree that reads envelopes with <paramref name="accessor"/>.
+	/// </summary>
+	/// <param name="accessor">Reads the envelope of an element. Use this to give the accessor state.</param>
+	/// <param name="maxEntries">The most children a node may hold; raised to at least 4.</param>
+	/// <param name="comparer">The equality comparer used to find items to delete, or <see langword="null"/> for the default.</param>
+	public RBush(TAccessor accessor, int maxEntries = DefaultMaxEntries, IEqualityComparer<T>? comparer = null)
+	{
+		_accessor = accessor;
+		_comparer = comparer ?? EqualityComparer<T>.Default;
 		MaxEntries = Math.Max(MinimumMaxEntries, maxEntries);
 		_minEntries = Math.Max(MinimumMinEntries, (int)Math.Ceiling(MaxEntries * DefaultFillFactor));
 
@@ -75,7 +94,7 @@ public partial class RBush<T> : ISpatialDatabase<T>, ISpatialIndex<T> where T : 
 	}
 
 	/// <summary>
-	/// Gets the number of items currently stored in the <see cref="RBush{T}"/>
+	/// Gets the number of items currently stored in the tree.
 	/// </summary>
 	public int Count { get; private set; }
 
@@ -85,42 +104,45 @@ public partial class RBush<T> : ISpatialDatabase<T>, ISpatialIndex<T> where T : 
 	/// </summary>
 	public int MaxEntries { get; }
 
+	// A node holds at most MaxEntries + 1 entries: one over, just before it splits.
+	private int NodeCapacity => MaxEntries + 1;
+
 	/// <summary>
-	/// Removes all elements from the <see cref="RBush{T}"/>.
+	/// Removes all elements from the tree.
 	/// </summary>
 	[MemberNotNull(nameof(Root))]
 	public void Clear()
 	{
-		Root = new Node([], 1);
+		Root = Node.CreateLeaf(capacity: 0);
 		Count = 0;
 	}
 
 	/// <summary>
-	/// Get all of the elements within the current <see cref="RBush{T}"/>.
+	/// Get all of the elements within the tree.
 	/// </summary>
 	/// <returns>
-	/// A list of every element contained in the <see cref="RBush{T}"/>.
+	/// A list of every element contained in the tree.
 	/// </returns>
 	public IReadOnlyList<T> Search()
 	{
 		var items = new List<T>(Count);
-		return GetAllChildren(items, Root);
+		AddAllItems(items, Root);
+		return items;
 	}
 
 	/// <summary>
-	/// Get all of the elements from this <see cref="RBush{T}"/>
+	/// Get all of the elements from this tree
 	/// within the <paramref name="boundingBox"/> bounding box.
 	/// </summary>
 	/// <param name="boundingBox">The area for which to find elements.</param>
 	/// <returns>
-	/// A list of the points that are within the bounding box
-	/// from this <see cref="RBush{T}"/>.
+	/// A list of the points that are within the bounding box.
 	/// </returns>
 	public IReadOnlyList<T> Search(in Envelope boundingBox) =>
 		DoSearch(boundingBox);
 
 	/// <summary>
-	/// Get the elements from this <see cref="RBush{T}"/> whose envelope lies
+	/// Get the elements from this tree whose envelope lies
 	/// completely inside the <paramref name="boundingBox"/> bounding box.
 	/// </summary>
 	/// <remarks>
@@ -215,7 +237,7 @@ public partial class RBush<T> : ISpatialDatabase<T>, ISpatialIndex<T> where T : 
 		if (item is null)
 			ArgumentNullException.ThrowIfNull(item);
 
-		return DoContains(Root, item);
+		return DoContains(Root, item, _accessor.GetEnvelope(item));
 	}
 
 	/// <summary>
@@ -227,7 +249,8 @@ public partial class RBush<T> : ISpatialDatabase<T>, ISpatialIndex<T> where T : 
 	/// inserted must be supplied. If the item is not found there, the tree is left
 	/// unchanged and <see langword="false"/> is returned. The item is matched with the
 	/// tree's equality comparer, so a mutated item must still compare equal to the
-	/// stored one. Needs exclusive access, like <see cref="Insert(T)"/>.
+	/// stored one. Items equal under the comparer that sit under the old envelope are
+	/// all removed and one copy is reinserted. Needs exclusive access, like <see cref="Insert(T)"/>.
 	/// </remarks>
 	/// <param name="item">The item, already carrying its new envelope.</param>
 	/// <param name="oldEnvelope">The envelope the item had in the tree.</param>
@@ -242,23 +265,23 @@ public partial class RBush<T> : ISpatialDatabase<T>, ISpatialIndex<T> where T : 
 			ArgumentNullException.ThrowIfNull(item);
 
 		// Validate the new envelope before touching the tree so a failure leaves it unchanged.
-		if (!item.Envelope.IsValid())
-			ThrowInvalidEnvelope(nameof(item), item.Envelope, index: null);
+		var envelope = _accessor.GetEnvelope(item);
+		if (!envelope.IsValid())
+			ThrowInvalidEnvelope(nameof(item), envelope, index: null);
 
 		if (!DoDelete(Root, item, oldEnvelope))
 			return false;
 
 		CondenseRoot();
-		Insert(item, Root.Height);
-		Count++;
+		InsertItem(item, envelope);
 		return true;
 	}
 
 	/// <summary>
-	/// Adds an object to the <see cref="RBush{T}"/>
+	/// Adds an object to the tree.
 	/// </summary>
 	/// <param name="item">
-	/// The object to be added to <see cref="RBush{T}"/>.
+	/// The object to be added to the tree.
 	/// </param>
 	/// <exception cref="ArgumentNullException"><paramref name="item"/> is <see langword="null"/>.</exception>
 	/// <exception cref="ArgumentException">
@@ -271,21 +294,21 @@ public partial class RBush<T> : ISpatialDatabase<T>, ISpatialIndex<T> where T : 
 		if (item is null)
 			ArgumentNullException.ThrowIfNull(item);
 
-		if (!item.Envelope.IsValid())
-			ThrowInvalidEnvelope(nameof(item), item.Envelope, index: null);
+		var envelope = _accessor.GetEnvelope(item);
+		if (!envelope.IsValid())
+			ThrowInvalidEnvelope(nameof(item), envelope, index: null);
 
-		Insert(item, Root.Height);
-		Count++;
+		InsertItem(item, envelope);
 	}
 
 	/// <summary>
-	/// Adds all of the elements from the collection to the <see cref="RBush{T}"/>.
+	/// Adds all of the elements from the collection to the tree.
 	/// </summary>
 	/// <param name="items">
-	/// A collection of items to add to the <see cref="RBush{T}"/>.
+	/// A collection of items to add to the tree.
 	/// </param>
 	/// <remarks>
-	/// For multiple items, this method is more performant than 
+	/// For multiple items, this method is more performant than
 	/// adding items individually via <see cref="Insert(T)"/>.
 	/// </remarks>
 	/// <exception cref="ArgumentNullException">
@@ -302,41 +325,28 @@ public partial class RBush<T> : ISpatialDatabase<T>, ISpatialIndex<T> where T : 
 		var data = items.ToArray();
 		if (data.Length == 0) return;
 
-		ValidateEnvelopes(data, nameof(items));
+		var envelopes = ReadEnvelopes(data, nameof(items));
 
-		if (Root.IsLeaf &&
-			Root.Items.Count + data.Length < MaxEntries)
+		if ((Root.IsLeaf && Root.Count + data.Length < MaxEntries) || data.Length < _minEntries)
 		{
-			foreach (var i in data)
-				Insert(i);
+			for (var i = 0; i < data.Length; i++)
+				InsertItem(data[i], envelopes[i]);
 			return;
 		}
 
-		if (data.Length < _minEntries)
-		{
-			foreach (var i in data)
-				Insert(i);
-			return;
-		}
-
-		var dataRoot = BuildTree(data);
+		var dataRoot = BuildTree(data, envelopes);
 		Count += data.Length;
 
-		if (Root.Items.Count == 0)
+		if (Root.Count == 0)
 		{
 			Root = dataRoot;
 		}
 		else if (Root.Height == dataRoot.Height)
 		{
-			if (Root.Items.Count + dataRoot.Items.Count <= MaxEntries)
-			{
-				foreach (var isd in dataRoot.Items)
-					Root.Add(isd);
-			}
+			if (Root.Count + dataRoot.Count <= MaxEntries)
+				MoveEntries(dataRoot, Root);
 			else
-			{
 				SplitRoot(dataRoot);
-			}
 		}
 		else
 		{
@@ -345,21 +355,41 @@ public partial class RBush<T> : ISpatialDatabase<T>, ISpatialIndex<T> where T : 
 				(Root, dataRoot) = (dataRoot, Root);
 			}
 
-			Insert(dataRoot, Root.Height - dataRoot.Height);
+			InsertNode(dataRoot, Root.Height - dataRoot.Height);
 		}
 	}
 
-	private static void ValidateEnvelopes(T[] data, string paramName)
+	private void MoveEntries(Node from, Node to)
 	{
+		if (from.IsLeaf)
+		{
+			var entries = from.Entries;
+			for (var i = 0; i < from.Count; i++)
+				to.AddItem(entries[i].Item, entries[i].Envelope, NodeCapacity);
+		}
+		else
+		{
+			for (var i = 0; i < from.Count; i++)
+				to.AddChild(from.ChildNodes[i], NodeCapacity);
+		}
+	}
+
+	// Reads every envelope once, checking items and envelopes before the tree changes.
+	private Envelope[] ReadEnvelopes(T[] data, string paramName)
+	{
+		var envelopes = new Envelope[data.Length];
 		for (var i = 0; i < data.Length; i++)
 		{
 			var item = data[i];
 			if (item is null)
 				throw new ArgumentNullException(paramName, $"The item at index {i} is null.");
 
-			if (!item.Envelope.IsValid())
-				ThrowInvalidEnvelope(paramName, item.Envelope, index: i);
+			envelopes[i] = _accessor.GetEnvelope(item);
+			if (!envelopes[i].IsValid())
+				ThrowInvalidEnvelope(paramName, envelopes[i], index: i);
 		}
+
+		return envelopes;
 	}
 
 	[DoesNotReturn]
@@ -372,10 +402,10 @@ public partial class RBush<T> : ISpatialDatabase<T>, ISpatialIndex<T> where T : 
 	}
 
 	/// <summary>
-	/// Removes an object from the <see cref="RBush{T}"/>.
+	/// Removes an object from the tree.
 	/// </summary>
 	/// <param name="item">
-	/// The object to be removed from the <see cref="RBush{T}"/>.
+	/// The object to be removed from the tree.
 	/// </param>
 	/// <returns><see langword="bool" /> indicating whether the item was deleted.</returns>
 	public bool Delete(T item)
@@ -384,7 +414,7 @@ public partial class RBush<T> : ISpatialDatabase<T>, ISpatialIndex<T> where T : 
 		if (item is null)
 			ArgumentNullException.ThrowIfNull(item);
 
-		var deleted = DoDelete(Root, item, item.Envelope);
+		var deleted = DoDelete(Root, item, _accessor.GetEnvelope(item));
 		if (deleted)
 			CondenseRoot();
 
@@ -394,15 +424,15 @@ public partial class RBush<T> : ISpatialDatabase<T>, ISpatialIndex<T> where T : 
 	// Shrinks the tree when deletions leave the root with at most one child.
 	private void CondenseRoot()
 	{
-		while (!Root.IsLeaf && Root.Items.Count <= 1)
+		while (!Root.IsLeaf && Root.Count <= 1)
 		{
-			if (Root.Items.Count == 0)
+			if (Root.Count == 0)
 			{
 				Clear();
 				return;
 			}
 
-			Root = (Node)Root.Items[0];
+			Root = Root.ChildNodes[0];
 		}
 	}
 
@@ -413,42 +443,75 @@ public partial class RBush<T> : ISpatialDatabase<T>, ISpatialIndex<T> where T : 
 
 		if (node.IsLeaf)
 		{
-			// manual compaction (same result as RemoveAll) without allocating a closure
-			var items = node.Items;
+			// Compacts the leaf in place, keeping items that do not match.
+			var entries = node.Entries;
+			var count = node.Count;
 			var write = 0;
-			for (var read = 0; read < items.Count; read++)
+			for (var read = 0; read < count; read++)
 			{
-				var current = items[read];
-				if (!_comparer.Equals((T)current, item))
-					items[write++] = current;
+				if (_comparer.Equals(entries[read].Item, item))
+					continue;
+
+				if (write != read)
+					entries[write] = entries[read];
+
+				write++;
 			}
 
-			var cnt = items.Count - write;
-			if (cnt == 0)
+			var removed = count - write;
+			if (removed == 0)
 				return false;
 
-			items.RemoveRange(write, cnt);
-
-			Count -= cnt;
-			node.ResetEnvelope();
+			node.Truncate(write);
+			Count -= removed;
 			return true;
-
 		}
 
 		var flag = false;
-		foreach (var n in node.Items)
-		{
-			flag |= DoDelete((Node)n, item, envelope);
-		}
+		var children = node.ChildNodes;
+		for (var i = 0; i < node.Count; i++)
+			flag |= DoDelete(children[i], item, envelope);
 
 		if (flag)
 		{
 			// Drop children that became empty so they are neither kept in
 			// memory nor visited by later inserts and searches.
-			_ = node.Items.RemoveAll(static n => ((Node)n).Items.Count == 0);
-			node.ResetEnvelope();
+			var write = 0;
+			for (var read = 0; read < node.Count; read++)
+			{
+				if (children[read].Count != 0)
+					children[write++] = children[read];
+			}
+
+			node.Truncate(write);
 		}
 
 		return flag;
+	}
+
+	/// <summary>
+	/// Get the <paramref name="k"/> nearest neighbors to a specific point.
+	/// </summary>
+	/// <param name="k">The number of items to return; 0 or less returns every item in range.</param>
+	/// <param name="x">The x-coordinate of the point.</param>
+	/// <param name="y">The y-coordinate of the point.</param>
+	/// <param name="maxDistance">The largest distance an item may be from the point; optional.</param>
+	/// <param name="predicate">A function to test each element for a condition; optional.</param>
+	/// <remarks>
+	/// Distance is measured to the item's envelope and is 0 for a point inside it.
+	/// Results are ordered nearest first; elements at equal distance appear in the order
+	/// <c>Search()</c> returns them. <paramref name="predicate"/> is only called for elements
+	/// that could be part of the result, possibly in a different order than the tree stores them.
+	/// </remarks>
+	/// <returns>Up to <paramref name="k"/> elements, nearest first.</returns>
+	public IReadOnlyList<T> Knn(int k, double x, double y, double? maxDistance = null, Func<T, bool>? predicate = null)
+	{
+		// The best-first walk needs a position key per item; a tree too deep to encode
+		// one (only possible with a tiny node size and a huge tree) scans every item
+		// instead. Search() lists items depth-first, so ties keep the same order.
+		if (KnnSearch(k, x, y, maxDistance, predicate) is { } nearest)
+			return nearest;
+
+		return NearestSelector.Select(Search(), _accessor, k, x, y, maxDistance, predicate);
 	}
 }

@@ -1,6 +1,6 @@
 namespace RBush;
 
-public partial class RBush<T>
+public partial class RBush<T, TAccessor>
 {
 	/// <summary>
 	/// Counts the nodes and leaves of the tree.
@@ -23,21 +23,21 @@ public partial class RBush<T>
 			return;
 		}
 
-		var items = node.Items;
-		for (var i = 0; i < items.Count; i++)
-			CountNodes((Node)items[i], ref nodes, ref leaves);
+		foreach (var child in node.Children)
+			CountNodes(child, ref nodes, ref leaves);
 	}
 
 	/// <summary>
 	/// Checks that the tree is internally consistent.
 	/// </summary>
 	/// <remarks>
-	/// Use it to find an item whose envelope was changed while it was in the tree,
-	/// which leaves node envelopes stale. It walks the whole tree, so it is not meant
-	/// for hot paths.
+	/// Use it to find an item whose envelope was changed while it was in the tree: the
+	/// accessor then no longer returns the envelope the tree stored for it. It walks the
+	/// whole tree and reads every item's envelope, so it is not meant for hot paths.
 	/// </remarks>
 	/// <exception cref="InvalidOperationException">
-	/// A node envelope does not equal the union of its children, a node is over
+	/// An item's envelope differs from the one stored when it was added, a node
+	/// envelope does not equal the union of its children, a node is over
 	/// <see cref="MaxEntries"/>, a node below the root is empty, child heights are
 	/// inconsistent, an item is null or has an invalid envelope, or <see cref="Count"/>
 	/// does not match the number of stored items.
@@ -51,36 +51,49 @@ public partial class RBush<T>
 
 	private long ValidateNode(Node node, bool isRoot)
 	{
-		var children = node.Items;
-		if (children.Count > MaxEntries)
-			throw new InvalidOperationException($"A node at height {node.Height} has {children.Count} children; the maximum is {MaxEntries}.");
-		if (children.Count == 0 && !(isRoot && node.IsLeaf))
+		var count = node.Count;
+		if (count > MaxEntries)
+			throw new InvalidOperationException($"A node at height {node.Height} has {count} children; the maximum is {MaxEntries}.");
+		if (count == 0 && !(isRoot && node.IsLeaf))
 			throw new InvalidOperationException($"A node at height {node.Height} below the root is empty.");
 
+		var expected = Envelope.EmptyBounds;
 		long items = 0;
-		for (var i = 0; i < children.Count; i++)
+		if (node.IsLeaf)
 		{
-			var child = children[i];
-			if (node.IsLeaf)
+			for (var i = 0; i < count; i++)
 			{
-				if (child is null)
+				var item = node.Entries[i].Item;
+				if (item is null)
 					throw new InvalidOperationException("A leaf holds a null item.");
-				if (!child.Envelope.IsValid())
-					throw new InvalidOperationException($"An item has an invalid envelope {child.Envelope}.");
-				items++;
+
+				var stored = node.Entries[i].Envelope;
+				if (!stored.IsValid())
+					throw new InvalidOperationException($"An item has an invalid envelope {stored}.");
+
+				var actual = _accessor.GetEnvelope(item);
+				if (!actual.Equals(stored))
+					throw new InvalidOperationException($"An item has envelope {actual}, but the tree stored {stored} when it was added. Was an item's envelope changed while it was in the tree?");
+
+				expected = expected.Extend(stored);
 			}
-			else
+
+			items = count;
+		}
+		else
+		{
+			foreach (var child in node.Children)
 			{
-				var childNode = (Node)child;
-				if (childNode.Height != node.Height - 1)
-					throw new InvalidOperationException($"A node at height {node.Height} has a child at height {childNode.Height}.");
-				items += ValidateNode(childNode, isRoot: false);
+				if (child.Height != node.Height - 1)
+					throw new InvalidOperationException($"A node at height {node.Height} has a child at height {child.Height}.");
+
+				items += ValidateNode(child, isRoot: false);
+				expected = expected.Extend(child.Envelope);
 			}
 		}
 
-		var expected = GetEnclosingEnvelope(children);
 		if (!node.Envelope.Equals(expected))
-			throw new InvalidOperationException($"A node at height {node.Height} has envelope {node.Envelope}, but its children span {expected}. Was an item's envelope changed while it was in the tree?");
+			throw new InvalidOperationException($"A node at height {node.Height} has envelope {node.Envelope}, but its children span {expected}.");
 
 		return items;
 	}

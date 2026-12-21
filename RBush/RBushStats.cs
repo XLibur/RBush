@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 namespace RBush;
 
 /// <summary>
-/// Shape figures for an <see cref="RBush{T}"/>, from <see cref="RBush{T}.GetStats"/>.
+/// Shape figures for an <see cref="RBush{T}"/>, from <see cref="RBush{T, TAccessor}.GetStats"/>.
 /// </summary>
 /// <param name="Count">The number of items in the tree.</param>
 /// <param name="Height">The height of the root. A tree that is a single leaf has height 1.</param>

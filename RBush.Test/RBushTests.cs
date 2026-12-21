@@ -32,7 +32,7 @@ public class RBushTests
 			tree.Insert(data[i]);
 
 		await Assert.That(tree.Root.Height).IsEqualTo(1);
-		await Assert.That(tree.Root.Children.Count).IsEqualTo(9);
+		await Assert.That(tree.Root.Count).IsEqualTo(9);
 		await Assert.That(tree.Root.IsLeaf).IsTrue();
 
 		await Assert.That(tree.Root.Envelope.MinX).IsEqualTo(0);
@@ -43,7 +43,7 @@ public class RBushTests
 		tree.Insert(data[9]);
 
 		await Assert.That(tree.Root.Height).IsEqualTo(2);
-		await Assert.That(tree.Root.Children.Count).IsEqualTo(2);
+		await Assert.That(tree.Root.Count).IsEqualTo(2);
 		await Assert.That(tree.Root.IsLeaf).IsFalse();
 
 		await Assert.That(tree.Root.Envelope.MinX).IsEqualTo(0);
@@ -193,7 +193,7 @@ public class RBushTests
 		tree.Clear();
 
 		await Assert.That(tree.Count).IsEqualTo(0);
-		await Assert.That(tree.Root.Children).IsEmpty();
+		await Assert.That(tree.Root.Count).IsEqualTo(0);
 	}
 
 	[Test]
@@ -499,7 +499,7 @@ public class RBushTests
 
 		await Assert.That(tree.Count).IsEqualTo(0);
 		await Assert.That(tree.Root.IsLeaf).IsTrue();
-		await Assert.That(tree.Root.Children.Count).IsEqualTo(0);
+		await Assert.That(tree.Root.Count).IsEqualTo(0);
 		await Assert.That(tree.Search()).IsEmpty();
 	}
 

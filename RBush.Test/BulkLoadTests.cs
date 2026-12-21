@@ -26,26 +26,28 @@ public class BulkLoadTests
 	{
 		var nodes = 1;
 		var expected = Envelope.EmptyBounds;
+		foreach (var entry in node.Items)
+		{
+			if (!entry.Envelope.Equals(entry.Item.Envelope))
+				throw new InvalidOperationException("stored envelope differs from the item's");
+			expected = expected.Extend(entry.Envelope);
+		}
+
 		foreach (var child in node.Children)
 			expected = expected.Extend(child.Envelope);
 		if (!node.Envelope.Equals(expected))
 			throw new InvalidOperationException("node envelope does not enclose its children exactly");
-		if (node.Children.Count > maxEntries)
+		if (node.Count > maxEntries)
 			throw new InvalidOperationException("node over capacity");
+
+		foreach (var entry in node.Items)
+			items.Add(entry.Item);
 
 		foreach (var child in node.Children)
 		{
-			if (node.IsLeaf)
-			{
-				items.Add((Point)child);
-			}
-			else
-			{
-				var childNode = (RBush<Point>.Node)child;
-				if (childNode.Height != node.Height - 1)
-					throw new InvalidOperationException("inconsistent height");
-				nodes += Validate(childNode, maxEntries, items);
-			}
+			if (child.Height != node.Height - 1)
+				throw new InvalidOperationException("inconsistent height");
+			nodes += Validate(child, maxEntries, items);
 		}
 
 		return nodes;

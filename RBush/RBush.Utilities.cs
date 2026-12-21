@@ -2,15 +2,8 @@ using System.Buffers;
 
 namespace RBush;
 
-public partial class RBush<T>
+public partial class RBush<T, TAccessor>
 {
-	#region Sort Functions
-	private static readonly IComparer<ISpatialData> s_compareMinX =
-		Comparer<ISpatialData>.Create((x, y) => Comparer<double>.Default.Compare(x.Envelope.MinX, y.Envelope.MinX));
-	private static readonly IComparer<ISpatialData> s_compareMinY =
-		Comparer<ISpatialData>.Create((x, y) => Comparer<double>.Default.Compare(x.Envelope.MinY, y.Envelope.MinY));
-	#endregion
-
 	#region Search
 	// One cached traversal queue. A search takes it with an atomic exchange and
 	// puts it back when done; a concurrent search that finds it taken simply
@@ -84,13 +77,15 @@ public partial class RBush<T>
 
 		while (more && queue.Count != 0)
 		{
-			var item = queue.Dequeue();
+			var node = queue.Dequeue();
+			var count = node.Count;
 
-			if (item.IsLeaf)
+			if (node.IsLeaf)
 			{
-				foreach (var i in item.Items)
+				var entries = node.Entries;
+				for (var i = 0; i < count; i++)
 				{
-					if (i.Envelope.Intersects(boundingBox) && !sink.Add((T)i))
+					if (entries[i].Envelope.Intersects(boundingBox) && !sink.Add(entries[i].Item))
 					{
 						more = false;
 						break;
@@ -99,10 +94,12 @@ public partial class RBush<T>
 			}
 			else
 			{
-				foreach (var i in item.Items)
+				var children = node.ChildNodes;
+				for (var i = 0; i < count; i++)
 				{
-					if (i.Envelope.Intersects(boundingBox))
-						queue.Enqueue((Node)i);
+					var child = children[i];
+					if (child.Envelope.Intersects(boundingBox))
+						queue.Enqueue(child);
 				}
 			}
 		}
@@ -130,6 +127,7 @@ public partial class RBush<T>
 		while (more && queue.Count != 0)
 		{
 			var node = queue.Dequeue();
+			var count = node.Count;
 
 			if (boundingBox.Contains(node.Envelope))
 			{
@@ -137,9 +135,10 @@ public partial class RBush<T>
 			}
 			else if (node.IsLeaf)
 			{
-				foreach (var i in node.Items)
+				var entries = node.Entries;
+				for (var i = 0; i < count; i++)
 				{
-					if (boundingBox.Contains(i.Envelope) && !sink.Add((T)i))
+					if (boundingBox.Contains(entries[i].Envelope) && !sink.Add(entries[i].Item))
 					{
 						more = false;
 						break;
@@ -148,10 +147,12 @@ public partial class RBush<T>
 			}
 			else
 			{
-				foreach (var i in node.Items)
+				var children = node.ChildNodes;
+				for (var i = 0; i < count; i++)
 				{
-					if (i.Envelope.Intersects(boundingBox))
-						queue.Enqueue((Node)i);
+					var child = children[i];
+					if (child.Envelope.Intersects(boundingBox))
+						queue.Enqueue(child);
 				}
 			}
 		}
@@ -163,14 +164,24 @@ public partial class RBush<T>
 	private static bool VisitAll<TSink>(Node node, ref TSink sink)
 		where TSink : struct, IResultSink
 	{
-		var items = node.Items;
-		for (var i = 0; i < items.Count; i++)
+		var count = node.Count;
+		if (node.IsLeaf)
 		{
-			var more = node.IsLeaf
-				? sink.Add((T)items[i])
-				: VisitAll((Node)items[i], ref sink);
-			if (!more)
-				return false;
+			var entries = node.Entries;
+			for (var i = 0; i < count; i++)
+			{
+				if (!sink.Add(entries[i].Item))
+					return false;
+			}
+		}
+		else
+		{
+			var children = node.ChildNodes;
+			for (var i = 0; i < count; i++)
+			{
+				if (!VisitAll(children[i], ref sink))
+					return false;
+			}
 		}
 
 		return true;
@@ -191,26 +202,47 @@ public partial class RBush<T>
 	}
 
 	// Descends only into nodes whose envelope contains the item's envelope (as Delete does).
-	private bool DoContains(Node node, T item)
+	private bool DoContains(Node node, T item, in Envelope envelope)
 	{
-		if (!node.Envelope.Contains(item.Envelope))
+		if (!node.Envelope.Contains(envelope))
 			return false;
 
-		var items = node.Items;
-		for (var i = 0; i < items.Count; i++)
+		var count = node.Count;
+		if (node.IsLeaf)
 		{
-			if (node.IsLeaf)
+			var entries = node.Entries;
+			for (var i = 0; i < count; i++)
 			{
-				if (_comparer.Equals((T)items[i], item))
+				if (_comparer.Equals(entries[i].Item, item))
 					return true;
 			}
-			else if (DoContains((Node)items[i], item))
-			{
+
+			return false;
+		}
+
+		var children = node.ChildNodes;
+		for (var i = 0; i < count; i++)
+		{
+			if (DoContains(children[i], item, envelope))
 				return true;
-			}
 		}
 
 		return false;
+	}
+
+	private static void AddAllItems(List<T> list, Node node)
+	{
+		if (node.IsLeaf)
+		{
+			var entries = node.Entries;
+			for (var i = 0; i < node.Count; i++)
+				list.Add(entries[i].Item);
+			return;
+		}
+
+		var children = node.ChildNodes;
+		for (var i = 0; i < node.Count; i++)
+			AddAllItems(list, children[i]);
 	}
 	#endregion
 
@@ -219,6 +251,8 @@ public partial class RBush<T>
 	// Insert is not safe for concurrent use, so a single buffer is fine.
 	private readonly List<Node> _path = [];
 
+	// Walks down from the root to the node that should receive an entry with this
+	// envelope: a leaf, or the node at `depth` levels (counting the root as one).
 	private List<Node> FindCoveringArea(in Envelope area, int depth)
 	{
 		var path = _path;
@@ -230,49 +264,66 @@ public partial class RBush<T>
 			path.Add(node);
 			if (node.IsLeaf || path.Count == depth) return path;
 
-			var next = node.Items[0];
+			var children = node.ChildNodes;
+			var next = children[0];
 			var nextArea = next.Envelope.Extend(area).Area;
 
-			foreach (var i in node.Items)
+			for (var i = 0; i < node.Count; i++)
 			{
-				var newArea = i.Envelope.Extend(area).Area;
+				var child = children[i];
+				var newArea = child.Envelope.Extend(area).Area;
 				if (newArea > nextArea)
 					continue;
 
 				if (newArea == nextArea
-					&& i.Envelope.Area >= next.Envelope.Area)
+					&& child.Envelope.Area >= next.Envelope.Area)
 				{
 					continue;
 				}
 
-				next = i;
+				next = child;
 				nextArea = newArea;
 			}
 
-			node = (next as Node)!;
+			node = next;
 		}
 	}
 
-	private void Insert(ISpatialData data, int depth)
+	private void InsertItem(T item, in Envelope envelope)
 	{
-		var path = FindCoveringArea(data.Envelope, depth);
+		var path = FindCoveringArea(envelope, Root.Height);
+		path[^1].AddItem(item, envelope, NodeCapacity);
+		Count++;
+		FixPathAfterInsert(path, envelope);
+	}
 
-		var insertNode = path[^1];
-		insertNode.Add(data);
+	// Inserts a whole subtree `depth` levels below the root (BulkLoad merging trees).
+	private void InsertNode(Node node, int depth)
+	{
+		var path = FindCoveringArea(node.Envelope, depth);
+		path[^1].AddChild(node, NodeCapacity);
+		FixPathAfterInsert(path, node.Envelope);
+	}
 
-		while (--depth >= 0)
+	// Splits overfull nodes from the bottom of the path up, and widens the others.
+	// Every node on the path only gained `added` below it, so widening by it keeps
+	// each envelope the exact union of its children.
+	private void FixPathAfterInsert(List<Node> path, in Envelope added)
+	{
+		for (var depth = path.Count - 1; depth >= 0; depth--)
 		{
-			if (path[depth].Items.Count > MaxEntries)
+			var node = path[depth];
+			if (node.Count > MaxEntries)
 			{
-				var newNode = SplitNode(path[depth]);
+				var newNode = SplitNode(node);
 				if (depth == 0)
 					SplitRoot(newNode);
 				else
-					path[depth - 1].Add(newNode);
+					path[depth - 1].AddChild(newNode, NodeCapacity);
 			}
 			else
 			{
-				path[depth].ResetEnvelope();
+				node.ExtendEnvelope(added);
 			}
 		}
 
@@ -281,62 +332,152 @@ public partial class RBush<T>
 	}
 
 	#region SplitNode
-	private void SplitRoot(Node newNode) =>
-		Root = new Node([Root, newNode], Root.Height + 1);
+	private void SplitRoot(Node newNode)
+	{
+		var root = Node.CreateBranch(Root.Height + 1, NodeCapacity);
+		root.AddChild(Root, NodeCapacity);
+		root.AddChild(newNode, NodeCapacity);
+		Root = root;
+	}
 
+	// Sorts the node's entries along the better axis, then moves those after the
+	// best split point into a new node, which it returns.
 	private Node SplitNode(Node node)
 	{
-		SortChildren(node);
+		var count = node.Count;
+		var splitPoint = SortForSplit(node);
 
-		var splitPoint = GetBestSplitIndex(node.Items);
-		var newChildren = node.Items.GetRange(splitPoint, node.Items.Count - splitPoint);
-		node.RemoveRange(splitPoint, node.Items.Count - splitPoint);
-		return new Node(newChildren, node.Height);
+		if (node.IsLeaf)
+		{
+			// Both halves keep full-size arrays: sizing them to fit saves memory but
+			// makes every split and every later growth allocate again.
+			var moved = count - splitPoint;
+			var entries = new LeafEntry[NodeCapacity];
+			Array.Copy(node.Entries, splitPoint, entries, 0, moved);
+			node.Truncate(splitPoint);
+			return Node.CreateLeaf(entries, moved);
+		}
+
+		var newNode = Node.CreateBranch(node.Height, NodeCapacity);
+		for (var i = splitPoint; i < count; i++)
+			newNode.AddChild(node.ChildNodes[i], NodeCapacity);
+		node.Truncate(splitPoint);
+		return newNode;
 	}
 
-	#region SortChildren
-	private void SortChildren(Node node)
+	// Copies the entries' envelopes out as sort keys, sorts keys and entries together,
+	// and returns the best split index.
+	private int SortForSplit(Node node)
 	{
-		node.Items.Sort(s_compareMinX);
-		var splitsByX = GetPotentialSplitMargins(node.Items);
-		node.Items.Sort(s_compareMinY);
-		var splitsByY = GetPotentialSplitMargins(node.Items);
+		var count = node.Count;
+		const int StackLimit = 32;
+		Envelope[]? rented = null;
+		Span<Envelope> keys = count <= StackLimit
+			? stackalloc Envelope[StackLimit]
+			: (rented = ArrayPool<Envelope>.Shared.Rent(count));
+		keys = keys[..count];
+		try
+		{
+			if (node.IsLeaf)
+			{
+				// Entries are large (an envelope and an item), so sort their indices
+				// with the keys and then move each entry once.
+				var entries = node.Entries.AsSpan(0, count);
+				for (var i = 0; i < count; i++)
+					keys[i] = entries[i].Envelope;
+
+				Span<int> order = count <= StackLimit ? stackalloc int[StackLimit] : new int[count];
+				order = order[..count];
+				for (var i = 0; i < count; i++)
+					order[i] = i;
+
+				var splitPoint = SortAndSplit(keys, order);
+				Permute(entries, order);
+				return splitPoint;
+			}
+
+			var children = node.ChildNodes.AsSpan(0, count);
+			for (var i = 0; i < count; i++)
+				keys[i] = children[i].Envelope;
+			return SortAndSplit(keys, children);
+		}
+		finally
+		{
+			// Envelope holds no references, so there is nothing to clear.
+			if (rented is not null)
+				ArrayPool<Envelope>.Shared.Return(rented);
+		}
+	}
+
+	// Puts values[order[i]] at position i, following each cycle of the permutation.
+	// order is used as scratch and is left as the identity.
+	private static void Permute(Span<LeafEntry> values, Span<int> order)
+	{
+		for (var start = 0; start < order.Length; start++)
+		{
+			if (order[start] == start)
+				continue;
+
+			var first = values[start];
+			var at = start;
+			while (order[at] != start)
+			{
+				var from = order[at];
+				values[at] = values[from];
+				order[at] = at;
+				at = from;
+			}
+
+			values[at] = first;
+			order[at] = at;
+		}
+	}
+
+	// Sorts entries by min x and by min y, keeps the axis whose candidate splits have
+	// the smaller total margin, and returns the best split index along it.
+	private int SortAndSplit<TValue>(Span<Envelope> keys, Span<TValue> values)
+	{
+		keys.Sort(values, default(EnvelopeOrder.ByMinX));
+		var splitsByX = GetPotentialSplitMargins(keys);
+		keys.Sort(values, default(EnvelopeOrder.ByMinY));
+		var splitsByY = GetPotentialSplitMargins(keys);
 
 		if (splitsByX < splitsByY)
-			node.Items.Sort(s_compareMinX);
+			keys.Sort(values, default(EnvelopeOrder.ByMinX));
+
+		return GetBestSplitIndex(keys);
 	}
 
-	private double GetPotentialSplitMargins(List<ISpatialData> children) =>
-		GetPotentialEnclosingMargins(children, reverse: false) +
-		GetPotentialEnclosingMargins(children, reverse: true);
+	private double GetPotentialSplitMargins(ReadOnlySpan<Envelope> keys) =>
+		GetPotentialEnclosingMargins(keys, reverse: false) +
+		GetPotentialEnclosingMargins(keys, reverse: true);
 
-	// When reverse is true, walks the list back to front, so no reversed copy is needed.
-	private double GetPotentialEnclosingMargins(List<ISpatialData> children, bool reverse)
+	// When reverse is true, walks the keys back to front, so no reversed copy is needed.
+	private double GetPotentialEnclosingMargins(ReadOnlySpan<Envelope> keys, bool reverse)
 	{
-		var count = children.Count;
+		var count = keys.Length;
 		var envelope = Envelope.EmptyBounds;
 		var i = 0;
 		for (; i < _minEntries; i++)
 		{
-			envelope = envelope.Extend(children[reverse ? count - 1 - i : i].Envelope);
+			envelope = envelope.Extend(keys[reverse ? count - 1 - i : i]);
 		}
 
 		var totalMargin = envelope.Margin;
 		for (; i < count - _minEntries; i++)
 		{
-			envelope = envelope.Extend(children[reverse ? count - 1 - i : i].Envelope);
+			envelope = envelope.Extend(keys[reverse ? count - 1 - i : i]);
 			totalMargin += envelope.Margin;
 		}
 
 		return totalMargin;
 	}
-	#endregion
 
-	private int GetBestSplitIndex(List<ISpatialData> children)
+	private int GetBestSplitIndex(ReadOnlySpan<Envelope> keys)
 	{
-		var count = children.Count;
+		var count = keys.Length;
 
-		// suffix[i] encloses children[i..]; left is extended incrementally.
+		// suffix[i] encloses keys[i..]; left is extended incrementally.
 		// Candidates are visited in ascending order and only a strictly better
 		// one replaces the current best, so ties keep the lowest index.
 		// Small scratch buffer on the stack; fall back to the pool for unusually
@@ -351,11 +492,11 @@ public partial class RBush<T>
 		{
 			suffix[count] = Envelope.EmptyBounds;
 			for (var i = count - 1; i >= _minEntries; i--)
-				suffix[i] = suffix[i + 1].Extend(children[i].Envelope);
+				suffix[i] = suffix[i + 1].Extend(keys[i]);
 
 			var left = Envelope.EmptyBounds;
 			for (var i = 0; i < _minEntries; i++)
-				left = left.Extend(children[i].Envelope);
+				left = left.Extend(keys[i]);
 
 			var bestIndex = _minEntries;
 			var bestOverlap = double.MaxValue;
@@ -372,7 +513,7 @@ public partial class RBush<T>
 					bestArea = totalArea;
 				}
 
-				left = left.Extend(children[i].Envelope);
+				left = left.Extend(keys[i]);
 			}
 
 			return bestIndex;
@@ -388,12 +529,13 @@ public partial class RBush<T>
 	#endregion
 
 	#region BuildTree
-	// data is a private copy made by BulkLoad, so it can be reordered in place.
-	private Node BuildTree(T[] data)
+	// data and envelopes are private copies made by BulkLoad, so they can be
+	// reordered in place. envelopes[i] is always the envelope of data[i].
+	private Node BuildTree(T[] data, Envelope[] envelopes)
 	{
 		var treeHeight = GetDepth(data.Length);
 		var rootMaxEntries = (int)Math.Ceiling(data.Length / Math.Pow(MaxEntries, treeHeight - 1));
-		return BuildNodes(data, 0, data.Length, treeHeight, rootMaxEntries);
+		return BuildNodes(data, envelopes, 0, data.Length, treeHeight, rootMaxEntries);
 	}
 
 	private int GetDepth(int numNodes)
@@ -414,57 +556,53 @@ public partial class RBush<T>
 	// Builds the subtree for data[start..start+count). Instead of sorting, the range is
 	// partially ordered in place (OMT with multi-select): only the slice boundaries are
 	// put in order, the contents of each slice are left unordered.
-	private Node BuildNodes(T[] data, int start, int count, int height, int maxEntries)
+	private Node BuildNodes(T[] data, Envelope[] envelopes, int start, int count, int height, int maxEntries)
 	{
 		if (count <= maxEntries)
 		{
-			return height == 1
-				? new Node(ToItemList(data, start, count), height)
-				: new Node(
-					[
-						BuildNodes(data, start, count, height - 1, MaxEntries),
-					],
-					height);
+			if (height == 1)
+			{
+				var entries = new LeafEntry[count];
+				for (var i = 0; i < count; i++)
+					entries[i] = new LeafEntry(data[start + i], envelopes[start + i]);
+				return Node.CreateLeaf(entries, count);
+			}
+
+			var single = Node.CreateBranch(height, NodeCapacity);
+			single.AddChild(BuildNodes(data, envelopes, start, count, height - 1, MaxEntries), NodeCapacity);
+			return single;
 		}
 
 		var nodeSize = (count + (maxEntries - 1)) / maxEntries;
 		var subSortLength = nodeSize * (int)Math.Ceiling(Math.Sqrt(maxEntries));
 		var end = start + count;
 
-		MultiSelect(data, start, end - 1, subSortLength, byX: true);
+		MultiSelect(data, envelopes, start, end - 1, subSortLength, byX: true);
 
-		var children = new List<ISpatialData>(maxEntries);
+		var node = Node.CreateBranch(height, maxEntries);
 		for (var subStart = start; subStart < end; subStart += subSortLength)
 		{
 			var subCount = Math.Min(subSortLength, end - subStart);
-			MultiSelect(data, subStart, subStart + subCount - 1, nodeSize, byX: false);
+			MultiSelect(data, envelopes, subStart, subStart + subCount - 1, nodeSize, byX: false);
 
 			for (var nodeStart = subStart; nodeStart < subStart + subCount; nodeStart += nodeSize)
 			{
 				var nodeCount = Math.Min(nodeSize, subStart + subCount - nodeStart);
-				children.Add(BuildNodes(data, nodeStart, nodeCount, height - 1, MaxEntries));
+				node.AddChild(BuildNodes(data, envelopes, nodeStart, nodeCount, height - 1, MaxEntries), NodeCapacity);
 			}
 		}
 
-		return new Node(children, height);
-	}
-
-	private static List<ISpatialData> ToItemList(T[] array, int start, int count)
-	{
-		var list = new List<ISpatialData>(count);
-		for (var i = 0; i < count; i++)
-			list.Add(array[start + i]);
-		return list;
+		return node;
 	}
 
 	#region MultiSelect
-	private static double Key(T item, bool byX) =>
-		byX ? item.Envelope.MinX : item.Envelope.MinY;
+	private static double Key(in Envelope envelope, bool byX) =>
+		byX ? envelope.MinX : envelope.MinY;
 
 	// Reorders data[left..right] so that every multiple-of-n offset from left is a
 	// boundary: all items before it have a key <= and all items after a key >=.
 	// Uses an explicit stack, so no recursion depth issues.
-	private static void MultiSelect(T[] data, int left, int right, int n, bool byX)
+	private static void MultiSelect(T[] data, Envelope[] envelopes, int left, int right, int n, bool byX)
 	{
 		var stack = new Stack<(int Left, int Right)>();
 		stack.Push((left, right));
@@ -476,7 +614,7 @@ public partial class RBush<T>
 				continue;
 
 			var mid = left + (int)Math.Ceiling((right - left) / (double)n / 2) * n;
-			Select(data, mid, left, right, byX);
+			Select(data, envelopes, mid, left, right, byX);
 
 			stack.Push((left, mid));
 			stack.Push((mid, right));
@@ -485,26 +623,26 @@ public partial class RBush<T>
 
 	// Quickselect with a three-way partition (robust against many equal keys):
 	// afterwards data[k] holds the item that a full sort would put there.
-	private static void Select(T[] data, int k, int left, int right, bool byX)
+	private static void Select(T[] data, Envelope[] envelopes, int k, int left, int right, bool byX)
 	{
 		while (right > left)
 		{
-			var pivot = MedianOfThree(data, left, right, byX);
+			var pivot = MedianOfThree(envelopes, left, right, byX);
 			var lt = left;
 			var gt = right;
 			var i = left;
 			while (i <= gt)
 			{
-				var c = Key(data[i], byX).CompareTo(pivot);
+				var c = Key(envelopes[i], byX).CompareTo(pivot);
 				if (c < 0)
 				{
-					(data[lt], data[i]) = (data[i], data[lt]);
+					Swap(data, envelopes, lt, i);
 					lt++;
 					i++;
 				}
 				else if (c > 0)
 				{
-					(data[i], data[gt]) = (data[gt], data[i]);
+					Swap(data, envelopes, i, gt);
 					gt--;
 				}
 				else
@@ -522,45 +660,21 @@ public partial class RBush<T>
 		}
 	}
 
-	private static double MedianOfThree(T[] data, int left, int right, bool byX)
+	private static void Swap(T[] data, Envelope[] envelopes, int a, int b)
 	{
-		var a = Key(data[left], byX);
-		var b = Key(data[left + ((right - left) >> 1)], byX);
-		var c = Key(data[right], byX);
+		(data[a], data[b]) = (data[b], data[a]);
+		(envelopes[a], envelopes[b]) = (envelopes[b], envelopes[a]);
+	}
+
+	private static double MedianOfThree(Envelope[] envelopes, int left, int right, bool byX)
+	{
+		var a = Key(envelopes[left], byX);
+		var b = Key(envelopes[left + ((right - left) >> 1)], byX);
+		var c = Key(envelopes[right], byX);
 		if (a.CompareTo(b) > 0) (a, b) = (b, a);
 		if (b.CompareTo(c) > 0) b = c;
 		return a.CompareTo(b) > 0 ? a : b;
 	}
 	#endregion
 	#endregion
-
-	// Indexed loop: avoids boxing List<T>'s enumerator on every ResetEnvelope.
-	private static Envelope GetEnclosingEnvelope(List<ISpatialData> items)
-	{
-		var envelope = Envelope.EmptyBounds;
-		for (var i = 0; i < items.Count; i++)
-			envelope = envelope.Extend(items[i].Envelope);
-
-		return envelope;
-	}
-
-	private static List<T> GetAllChildren(List<T> list, Node n)
-	{
-		// Indexed loops: Cast<T>() allocated an iterator and boxed an enumerator
-		// for every node visited.
-		var items = n.Items;
-		if (n.IsLeaf)
-		{
-			for (var i = 0; i < items.Count; i++)
-				list.Add((T)items[i]);
-		}
-		else
-		{
-			for (var i = 0; i < items.Count; i++)
-				_ = GetAllChildren(list, (Node)items[i]);
-		}
-
-		return list;
-	}
-
 }

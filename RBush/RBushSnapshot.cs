@@ -2,7 +2,7 @@ namespace RBush;
 
 /// <summary>
 /// A plain-data copy of an <see cref="RBush{T}"/>'s structure, from
-/// <see cref="RBush{T}.ToSnapshot"/>. Load it with
+/// <see cref="RBush{T, TAccessor}.ToSnapshot"/>. Load it with
 /// <see cref="RBush{T}.FromSnapshot(RBushSnapshot{T}, IEqualityComparer{T}?)"/>.
 /// </summary>
 /// <remarks>
@@ -23,7 +23,7 @@ public sealed class RBushSnapshot<T>
 	/// </summary>
 	public required int Version { get; init; }
 
-	/// <summary>The tree's <see cref="RBush{T}.MaxEntries"/>.</summary>
+	/// <summary>The tree's <see cref="RBush{T, TAccessor}.MaxEntries"/>.</summary>
 	public int MaxEntries { get; init; }
 
 	/// <summary>The number of items in the tree.</summary>

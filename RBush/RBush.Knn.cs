@@ -3,21 +3,19 @@ using System.Runtime.InteropServices;
 
 namespace RBush;
 
-public partial class RBush<T>
+public partial class RBush<T, TAccessor>
 {
 	// Heaps larger than this are not kept for reuse, so one huge query does not
 	// pin memory for the life of the tree.
 	private const int MaxRetainedHeapSize = 4096;
 
-	// An entry in the best-first queue: a node or an item, with the distance from
-	// the query point to its envelope and its position in depth-first order.
-	// The lowest bit of Path marks an item (a leaf's child) rather than a branch. It
-	// is recorded when the entry is queued because an item can itself be a Node (an
-	// RBush<ISpatialData> may store another tree's Root), so its runtime type cannot
-	// tell an item from a branch. The bit sits below every position bit, so it never
-	// changes the order.
+	// An entry in the best-first queue: a node, or an item given as its leaf and its
+	// index there (so struct items are never boxed), with the distance from the query
+	// point to its envelope and its position in depth-first order.
+	// The lowest bit of Path marks an item rather than a branch. The bit sits below
+	// every position bit, so it never changes the order.
 	[StructLayout(LayoutKind.Auto)]
-	private readonly record struct KnnEntry(double Distance, ulong Path, ISpatialData Data);
+	private readonly record struct KnnEntry(double Distance, ulong Path, Node Node, int Index);
 
 	private const ulong ItemFlag = 1;
 
@@ -33,9 +31,9 @@ public partial class RBush<T>
 	/// <see langword="null"/> when the tree is too deep to encode a position,
 	/// in which case the caller must use another strategy.
 	/// </returns>
-	internal List<T>? KnnSearch(int k, double x, double y, double? maxDistance, Func<T, bool>? predicate)
+	private List<T>? KnnSearch(int k, double x, double y, double? maxDistance, Func<T, bool>? predicate)
 	{
-		if (Root.Items.Count == 0)
+		if (Root.Count == 0)
 			return [];
 
 		// Each level of the tree gets `bits` bits of a 64-bit position key (bit 0 is kept for the item flag), holding the
@@ -54,40 +52,62 @@ public partial class RBush<T>
 		var capacity = k > 0 ? Math.Min(k, Count) : (maxDistance.HasValue ? 0 : Count);
 		var result = new List<T>(capacity);
 
-		Push(ref heap, ref size, new KnnEntry(Root.Envelope.DistanceTo(x, y), 0, Root));
+		Push(ref heap, ref size, new KnnEntry(Root.Envelope.DistanceTo(x, y), 0, Root, 0));
 
 		while (size > 0 && (k <= 0 || result.Count < k))
 		{
 			var entry = Pop(heap, ref size);
 			if ((entry.Path & ItemFlag) != 0)
 			{
-				var item = (T)entry.Data;
+				var item = entry.Node.Entries[entry.Index].Item;
 				if (predicate == null || predicate(item))
 					result.Add(item);
 				continue;
 			}
 
-			var node = (Node)entry.Data;
-			var itemFlag = node.IsLeaf ? ItemFlag : 0;
-
-			var shift = 64 - (bits * (rootHeight - node.Height + 1));
-			var items = node.Items;
-			for (var i = 0; i < items.Count; i++)
-			{
-				var child = items[i];
-				var distance = child.Envelope.DistanceTo(x, y);
-				if (maxDistance.HasValue && !(distance <= maxDistance.Value))
-					continue;
-
-				var path = entry.Path | ((ulong)(i + 1) << shift) | itemFlag;
-				Push(ref heap, ref size, new KnnEntry(distance, path, child));
-			}
+			PushEntries(ref heap, ref size, entry, bits * (rootHeight - entry.Node.Height + 1), x, y, maxDistance);
 		}
 
 		Array.Clear(heap, 0, size);
 		if (heap.Length <= MaxRetainedHeapSize)
 			_knnHeap = heap;
 		return result;
+	}
+
+	// Queues the entries of entry's node, each with its distance and position key.
+	// `levelBits` is the number of key bits used by this node's level and those above.
+	private static void PushEntries(ref KnnEntry[] heap, ref int size, in KnnEntry entry, int levelBits, double x, double y, double? maxDistance)
+	{
+		var node = entry.Node;
+		var shift = 64 - levelBits;
+		var count = node.Count;
+		if (node.IsLeaf)
+		{
+			var entries = node.Entries;
+			for (var i = 0; i < count; i++)
+			{
+				var distance = entries[i].Envelope.DistanceTo(x, y);
+				if (maxDistance.HasValue && !(distance <= maxDistance.Value))
+					continue;
+
+				var path = entry.Path | ((ulong)(i + 1) << shift) | ItemFlag;
+				Push(ref heap, ref size, new KnnEntry(distance, path, node, i));
+			}
+
+			return;
+		}
+
+		var children = node.ChildNodes;
+		for (var i = 0; i < count; i++)
+		{
+			var child = children[i];
+			var distance = child.Envelope.DistanceTo(x, y);
+			if (maxDistance.HasValue && !(distance <= maxDistance.Value))
+				continue;
+
+			var path = entry.Path | ((ulong)(i + 1) << shift);
+			Push(ref heap, ref size, new KnnEntry(distance, path, child, 0));
+		}
 	}
 
 	private static bool Precedes(in KnnEntry a, in KnnEntry b)
