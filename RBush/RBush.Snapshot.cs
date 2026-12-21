@@ -25,11 +25,16 @@ public partial class RBush<T, TAccessor>
 	private static RBushSnapshotNode<T> ToSnapshotNode(Node node)
 	{
 		if (node.IsLeaf)
-			return new RBushSnapshotNode<T> { Height = 1, Items = node.Items.ToArray() };
+		{
+			var items = new T[node.Count];
+			for (var i = 0; i < items.Length; i++)
+				items[i] = node.Entries[i].Item;
+			return new RBushSnapshotNode<T> { Height = 1, Items = items };
+		}
 
 		var nodes = new RBushSnapshotNode<T>[node.Count];
 		for (var i = 0; i < nodes.Length; i++)
-			nodes[i] = ToSnapshotNode(node._children[i]);
+			nodes[i] = ToSnapshotNode(node.ChildNodes[i]);
 		return new RBushSnapshotNode<T> { Height = node.Height, Children = nodes };
 	}
 
@@ -116,8 +121,7 @@ public partial class RBush<T, TAccessor>
 
 		if (isLeaf)
 		{
-			var items = new T[present];
-			var envelopes = new Envelope[present];
+			var entries = new LeafEntry[present];
 			for (var i = 0; i < present; i++)
 			{
 				var item = node.Items![i];
@@ -128,12 +132,11 @@ public partial class RBush<T, TAccessor>
 				if (!envelope.IsValid())
 					throw InvalidSnapshot($"An item has an invalid envelope {envelope}.");
 
-				items[i] = item;
-				envelopes[i] = envelope;
+				entries[i] = new LeafEntry(item, envelope);
 			}
 
 			itemCount += present;
-			return Node.CreateLeaf(items, envelopes, present);
+			return Node.CreateLeaf(entries, present);
 		}
 
 		var branch = Node.CreateBranch(node.Height, present);

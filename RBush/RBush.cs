@@ -363,13 +363,14 @@ public partial class RBush<T, TAccessor> : ISpatialDatabase<T>, ISpatialIndex<T>
 	{
 		if (from.IsLeaf)
 		{
+			var entries = from.Entries;
 			for (var i = 0; i < from.Count; i++)
-				to.AddItem(from._items[i], from._itemEnvelopes[i], NodeCapacity);
+				to.AddItem(entries[i].Item, entries[i].Envelope, NodeCapacity);
 		}
 		else
 		{
 			for (var i = 0; i < from.Count; i++)
-				to.AddChild(from._children[i], NodeCapacity);
+				to.AddChild(from.ChildNodes[i], NodeCapacity);
 		}
 	}
 
@@ -431,7 +432,7 @@ public partial class RBush<T, TAccessor> : ISpatialDatabase<T>, ISpatialIndex<T>
 				return;
 			}
 
-			Root = Root._children[0];
+			Root = Root.ChildNodes[0];
 		}
 	}
 
@@ -443,20 +444,16 @@ public partial class RBush<T, TAccessor> : ISpatialDatabase<T>, ISpatialIndex<T>
 		if (node.IsLeaf)
 		{
 			// Compacts the leaf in place, keeping items that do not match.
-			var items = node._items;
-			var envelopes = node._itemEnvelopes;
+			var entries = node.Entries;
 			var count = node.Count;
 			var write = 0;
 			for (var read = 0; read < count; read++)
 			{
-				if (_comparer.Equals(items[read], item))
+				if (_comparer.Equals(entries[read].Item, item))
 					continue;
 
 				if (write != read)
-				{
-					items[write] = items[read];
-					envelopes[write] = envelopes[read];
-				}
+					entries[write] = entries[read];
 
 				write++;
 			}
@@ -471,7 +468,7 @@ public partial class RBush<T, TAccessor> : ISpatialDatabase<T>, ISpatialIndex<T>
 		}
 
 		var flag = false;
-		var children = node._children;
+		var children = node.ChildNodes;
 		for (var i = 0; i < node.Count; i++)
 			flag |= DoDelete(children[i], item, envelope);
 

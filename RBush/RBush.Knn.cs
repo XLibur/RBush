@@ -59,7 +59,7 @@ public partial class RBush<T, TAccessor>
 			var entry = Pop(heap, ref size);
 			if ((entry.Path & ItemFlag) != 0)
 			{
-				var item = entry.Node._items[entry.Index];
+				var item = entry.Node.Entries[entry.Index].Item;
 				if (predicate == null || predicate(item))
 					result.Add(item);
 				continue;
@@ -83,10 +83,10 @@ public partial class RBush<T, TAccessor>
 		var count = node.Count;
 		if (node.IsLeaf)
 		{
-			var envelopes = node._itemEnvelopes;
+			var entries = node.Entries;
 			for (var i = 0; i < count; i++)
 			{
-				var distance = envelopes[i].DistanceTo(x, y);
+				var distance = entries[i].Envelope.DistanceTo(x, y);
 				if (maxDistance.HasValue && !(distance <= maxDistance.Value))
 					continue;
 
@@ -97,7 +97,7 @@ public partial class RBush<T, TAccessor>
 			return;
 		}
 
-		var children = node._children;
+		var children = node.ChildNodes;
 		for (var i = 0; i < count; i++)
 		{
 			var child = children[i];

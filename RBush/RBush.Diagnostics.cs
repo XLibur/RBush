@@ -63,11 +63,11 @@ public partial class RBush<T, TAccessor>
 		{
 			for (var i = 0; i < count; i++)
 			{
-				var item = node._items[i];
+				var item = node.Entries[i].Item;
 				if (item is null)
 					throw new InvalidOperationException("A leaf holds a null item.");
 
-				var stored = node._itemEnvelopes[i];
+				var stored = node.Entries[i].Envelope;
 				if (!stored.IsValid())
 					throw new InvalidOperationException($"An item has an invalid envelope {stored}.");
 

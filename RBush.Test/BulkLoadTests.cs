@@ -26,8 +26,13 @@ public class BulkLoadTests
 	{
 		var nodes = 1;
 		var expected = Envelope.EmptyBounds;
-		foreach (var item in node.Items)
-			expected = expected.Extend(item.Envelope);
+		foreach (var entry in node.Items)
+		{
+			if (!entry.Envelope.Equals(entry.Item.Envelope))
+				throw new InvalidOperationException("stored envelope differs from the item's");
+			expected = expected.Extend(entry.Envelope);
+		}
+
 		foreach (var child in node.Children)
 			expected = expected.Extend(child.Envelope);
 		if (!node.Envelope.Equals(expected))
@@ -35,8 +40,8 @@ public class BulkLoadTests
 		if (node.Count > maxEntries)
 			throw new InvalidOperationException("node over capacity");
 
-		foreach (var item in node.Items)
-			items.Add(item);
+		foreach (var entry in node.Items)
+			items.Add(entry.Item);
 
 		foreach (var child in node.Children)
 		{

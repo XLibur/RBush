@@ -250,6 +250,9 @@ public class AccessorTreeTests
 		while (!leaf.IsLeaf)
 			leaf = leaf.Children[0];
 		var leafItems = leaf.Items.Length;
+		var storedMatches = true;
+		foreach (var entry in leaf.Items)
+			storedMatches &= entry.Envelope.Equals(entry.Item.Bounds);
 		var leafChildren = leaf.Children.Length;
 
 		await Assert.That(root.IsLeaf).IsFalse();
@@ -257,6 +260,7 @@ public class AccessorTreeTests
 		await Assert.That(rootChildren).IsEqualTo(root.Count);
 		await Assert.That(leafChildren).IsEqualTo(0);
 		await Assert.That(leafItems).IsEqualTo(leaf.Count);
+		await Assert.That(storedMatches).IsTrue();
 	}
 
 	[Test]

@@ -82,11 +82,10 @@ public partial class RBush<T, TAccessor>
 
 			if (node.IsLeaf)
 			{
-				var envelopes = node._itemEnvelopes;
-				var items = node._items;
+				var entries = node.Entries;
 				for (var i = 0; i < count; i++)
 				{
-					if (envelopes[i].Intersects(boundingBox) && !sink.Add(items[i]))
+					if (entries[i].Envelope.Intersects(boundingBox) && !sink.Add(entries[i].Item))
 					{
 						more = false;
 						break;
@@ -95,7 +94,7 @@ public partial class RBush<T, TAccessor>
 			}
 			else
 			{
-				var children = node._children;
+				var children = node.ChildNodes;
 				for (var i = 0; i < count; i++)
 				{
 					var child = children[i];
@@ -136,11 +135,10 @@ public partial class RBush<T, TAccessor>
 			}
 			else if (node.IsLeaf)
 			{
-				var envelopes = node._itemEnvelopes;
-				var items = node._items;
+				var entries = node.Entries;
 				for (var i = 0; i < count; i++)
 				{
-					if (boundingBox.Contains(envelopes[i]) && !sink.Add(items[i]))
+					if (boundingBox.Contains(entries[i].Envelope) && !sink.Add(entries[i].Item))
 					{
 						more = false;
 						break;
@@ -149,7 +147,7 @@ public partial class RBush<T, TAccessor>
 			}
 			else
 			{
-				var children = node._children;
+				var children = node.ChildNodes;
 				for (var i = 0; i < count; i++)
 				{
 					var child = children[i];
@@ -169,16 +167,16 @@ public partial class RBush<T, TAccessor>
 		var count = node.Count;
 		if (node.IsLeaf)
 		{
-			var items = node._items;
+			var entries = node.Entries;
 			for (var i = 0; i < count; i++)
 			{
-				if (!sink.Add(items[i]))
+				if (!sink.Add(entries[i].Item))
 					return false;
 			}
 		}
 		else
 		{
-			var children = node._children;
+			var children = node.ChildNodes;
 			for (var i = 0; i < count; i++)
 			{
 				if (!VisitAll(children[i], ref sink))
@@ -212,17 +210,17 @@ public partial class RBush<T, TAccessor>
 		var count = node.Count;
 		if (node.IsLeaf)
 		{
-			var items = node._items;
+			var entries = node.Entries;
 			for (var i = 0; i < count; i++)
 			{
-				if (_comparer.Equals(items[i], item))
+				if (_comparer.Equals(entries[i].Item, item))
 					return true;
 			}
 
 			return false;
 		}
 
-		var children = node._children;
+		var children = node.ChildNodes;
 		for (var i = 0; i < count; i++)
 		{
 			if (DoContains(children[i], item, envelope))
@@ -236,11 +234,13 @@ public partial class RBush<T, TAccessor>
 	{
 		if (node.IsLeaf)
 		{
-			list.AddRange(node.Items);
+			var entries = node.Entries;
+			for (var i = 0; i < node.Count; i++)
+				list.Add(entries[i].Item);
 			return;
 		}
 
-		var children = node._children;
+		var children = node.ChildNodes;
 		for (var i = 0; i < node.Count; i++)
 			AddAllItems(list, children[i]);
 	}
@@ -264,7 +264,7 @@ public partial class RBush<T, TAccessor>
 			path.Add(node);
 			if (node.IsLeaf || path.Count == depth) return path;
 
-			var children = node._children;
+			var children = node.ChildNodes;
 			var next = children[0];
 			var nextArea = next.Envelope.Extend(area).Area;
 
@@ -353,53 +353,56 @@ public partial class RBush<T, TAccessor>
 	private Node SplitNode(Node node)
 	{
 		var count = node.Count;
-		int splitPoint;
-		Node newNode;
+		var splitPoint = SortForSplit(node);
 
 		if (node.IsLeaf)
 		{
-			// Item envelopes are stored, so they are the sort keys; the items move with them.
-			var keys = node._itemEnvelopes.AsSpan(0, count);
-			splitPoint = SortAndSplit(keys, node._items.AsSpan(0, count));
-
 			var moved = count - splitPoint;
-			var items = new T[SplitLeafCapacity(moved)];
-			var envelopes = new Envelope[items.Length];
-			Array.Copy(node._items, splitPoint, items, 0, moved);
-			Array.Copy(node._itemEnvelopes, splitPoint, envelopes, 0, moved);
-			newNode = Node.CreateLeaf(items, envelopes, moved);
+			var entries = new LeafEntry[SplitLeafCapacity(moved)];
+			Array.Copy(node.Entries, splitPoint, entries, 0, moved);
 			node.ReallocateLeaf(splitPoint, SplitLeafCapacity(splitPoint));
-			return newNode;
-		}
-		else
-		{
-			// Child envelopes live on the children: copy them out as sort keys.
-			const int StackLimit = 32;
-			Envelope[]? rented = null;
-			Span<Envelope> keys = count <= StackLimit
-				? stackalloc Envelope[StackLimit]
-				: (rented = ArrayPool<Envelope>.Shared.Rent(count));
-			keys = keys[..count];
-			try
-			{
-				for (var i = 0; i < count; i++)
-					keys[i] = node._children[i].Envelope;
-				splitPoint = SortAndSplit(keys, node._children.AsSpan(0, count));
-			}
-			finally
-			{
-				// Envelope holds no references, so there is nothing to clear.
-				if (rented is not null)
-					ArrayPool<Envelope>.Shared.Return(rented);
-			}
-
-			newNode = Node.CreateBranch(node.Height, NodeCapacity);
-			for (var i = splitPoint; i < count; i++)
-				newNode.AddChild(node._children[i], NodeCapacity);
+			return Node.CreateLeaf(entries, moved);
 		}
 
+		var newNode = Node.CreateBranch(node.Height, NodeCapacity);
+		for (var i = splitPoint; i < count; i++)
+			newNode.AddChild(node.ChildNodes[i], NodeCapacity);
 		node.Truncate(splitPoint);
 		return newNode;
+	}
+
+	// Copies the entries' envelopes out as sort keys, sorts keys and entries together,
+	// and returns the best split index.
+	private int SortForSplit(Node node)
+	{
+		var count = node.Count;
+		const int StackLimit = 32;
+		Envelope[]? rented = null;
+		Span<Envelope> keys = count <= StackLimit
+			? stackalloc Envelope[StackLimit]
+			: (rented = ArrayPool<Envelope>.Shared.Rent(count));
+		keys = keys[..count];
+		try
+		{
+			if (node.IsLeaf)
+			{
+				var entries = node.Entries.AsSpan(0, count);
+				for (var i = 0; i < count; i++)
+					keys[i] = entries[i].Envelope;
+				return SortAndSplit(keys, entries);
+			}
+
+			var children = node.ChildNodes.AsSpan(0, count);
+			for (var i = 0; i < count; i++)
+				keys[i] = children[i].Envelope;
+			return SortAndSplit(keys, children);
+		}
+		finally
+		{
+			// Envelope holds no references, so there is nothing to clear.
+			if (rented is not null)
+				ArrayPool<Envelope>.Shared.Return(rented);
+		}
 	}
 
 	// Sorts entries by min x and by min y, keeps the axis whose candidate splits have
@@ -530,7 +533,12 @@ public partial class RBush<T, TAccessor>
 		if (count <= maxEntries)
 		{
 			if (height == 1)
-				return Node.CreateLeaf(data[start..(start + count)], envelopes[start..(start + count)], count);
+			{
+				var entries = new LeafEntry[count];
+				for (var i = 0; i < count; i++)
+					entries[i] = new LeafEntry(data[start + i], envelopes[start + i]);
+				return Node.CreateLeaf(entries, count);
+			}
 
 			var single = Node.CreateBranch(height, NodeCapacity);
 			single.AddChild(BuildNodes(data, envelopes, start, count, height - 1, MaxEntries), NodeCapacity);
