@@ -9,7 +9,7 @@
 
 ### 💥 Breaking Changes
 
-- **`Node.Children` holds only child nodes, and leaf items are in `Node.Items`.** Both are now `ReadOnlySpan`s: `Children` is a `ReadOnlySpan<Node>`, empty for a leaf, and `Items` is a `ReadOnlySpan<T>`, empty for any other node. `Node.Count` gives the number of entries. Code that walked `Children` and cast each entry to `Node` or `T` must read `Items` for leaves and `Children` for other nodes ([#34](https://github.com/XLibur/RBush/issues/34)).
+- **`Node.Children` holds only child nodes, and leaf items are in `Node.Items`.** Both are now `ReadOnlySpan`s: `Children` is a `ReadOnlySpan<Node>`, empty for a leaf, and `Items` is a `ReadOnlySpan<LeafEntry>`, empty for any other node. Each `LeafEntry` gives the `Item` and the `Envelope` stored for it. `Node.Count` gives the number of entries. Code that walked `Children` and cast each entry to `Node` or `T` must read `Items` for leaves and `Children` for other nodes ([#34](https://github.com/XLibur/RBush/issues/34)).
 - **`RBush<T>` derives from `RBush<T, SpatialDataAccessor<T>>`, and `Node` is declared there.** `RBush<T>.Node` still compiles. `Node` is now sealed.
 - **`Knn` is an instance method on the tree.** Calls such as `tree.Knn(10, x, y)` compile unchanged and now use it. The `RBushExtensions.Knn` extension stays for other `ISpatialIndex<T>` implementations.
 - **The tree stores each item's envelope when the item is added.** Searches use the stored envelope. An item whose envelope changed while it was in the tree was already unsupported. It is now found by its old envelope until it is moved with `Update`, and `Validate()` reports it.
@@ -23,13 +23,14 @@
 
 ### ⚡ Performance
 
-- **Faster inserts, searches, KNN and deletes.** Leaves now store each item's envelope next to the item, in arrays, so searches, splits and KNN read envelopes from contiguous memory instead of calling `ISpatialData.Envelope` on each item. Struct items are no longer boxed. With 100,000 items and `maxEntries` 9 (.NET 8):
-  - `Insert`: 85.6 ms to 57.5 ms for class items (33% faster), and 89.4 ms to 53.9 ms for struct items (40% faster).
-  - `Search(Envelope)`, 1,000 windows: 22% faster for class items and 36% faster for struct items.
-  - `Search()` of every item: 31% faster.
-  - `Knn` with k = 10: 25% faster, or 22% faster with a predicate. `Knn` with `maxDistance` is unchanged.
-  - `Delete`: 20% faster. `BulkLoad`: 9% faster. Inserting into a bulk-loaded tree: 16% faster.
-- **Memory cost.** Each stored item takes 32 more bytes, for its envelope. `BulkLoad` allocates about 2.6 times as much as before (4.1 MB to 10.5 MB for 100,000 items): the stored envelopes, plus a temporary envelope array used to sort the items. `Insert` of class items allocates 18% more, and `Insert` of struct items allocates 10% less.
+- **Faster inserts, searches and deletes.** Each leaf stores its items in one array of entries, each entry an item and its envelope, so searches, splits and KNN read envelopes from the leaf instead of calling `ISpatialData.Envelope` on each item. Struct items are no longer boxed. With 100,000 items and `maxEntries` 9 (.NET 8, mean of two interleaved runs against v5.0.0):
+  - `Insert`: 78 ms to 57 ms for class items (27% faster), and 80 ms to 57 ms for struct items (29% faster).
+  - `Search(Envelope)`, 1,000 windows: 14% faster for class items and 35% faster for struct items.
+  - `Search()` of every item: 5% faster (16% faster with 10,000 items).
+  - `Delete`: 11% faster. `Knn` with a predicate: 13% faster.
+  - Unchanged: `Knn` with k = 10, `Knn` with `maxDistance`, and inserting into a bulk-loaded tree.
+- **`BulkLoad` is about 10% slower.** It reads each envelope once, through the accessor, and partially sorts the items together with their envelopes.
+- **Memory cost.** Each stored item takes 32 more bytes, for its envelope. A tree of 100,000 class items holds 54 bytes per item when bulk-loaded (was 27) and 76 bytes per item when built by `Insert` (was 35), not counting the items. `BulkLoad` allocates about 2.5 times as much as before (4.1 MB to 10.0 MB for 100,000 items). `Insert` of class items allocates 10% more, and `Insert` of struct items allocates 16% less.
 
 ## v5.0.0 - 2026-10-31
 
