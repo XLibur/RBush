@@ -9,10 +9,14 @@
   </Folder>
   <Folder Name="/.root/workflows/">
     <File Path=".github/workflows/build.yml" />
+    <File Path=".github/workflows/pages.yml" />
     <File Path=".github/workflows/release.signed.yml" />
     <File Path=".github/workflows/release.yml" />
   </Folder>
   <Project Path="RBush.Benchmarks/RBush.Benchmarks.csproj" />
   <Project Path="RBush.Test/RBush.Test.csproj" />
   <Project Path="RBush/RBush.csproj" />
+  <Folder Name="/site/">
+    <Project Path="site/RBush.Wasm/RBush.Wasm.csproj" />
+  </Folder>
 </Solution>
