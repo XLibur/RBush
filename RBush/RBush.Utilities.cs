@@ -332,6 +332,14 @@ public partial class RBush<T, TAccessor>
 	}
 
 	#region SplitNode
+	// Leaves made by a split get room for their entries plus this many more, not a
+	// full node's worth. Leaves average about 70% full, so full-size arrays would
+	// leave about a third of every leaf unused. A leaf that fills up grows to full size.
+	private const int SplitLeafSlack = 2;
+
+	private int SplitLeafCapacity(int count) =>
+		Math.Min(count + SplitLeafSlack, NodeCapacity);
+
 	private void SplitRoot(Node newNode)
 	{
 		var root = Node.CreateBranch(Root.Height + 1, NodeCapacity);
@@ -355,11 +363,13 @@ public partial class RBush<T, TAccessor>
 			splitPoint = SortAndSplit(keys, node._items.AsSpan(0, count));
 
 			var moved = count - splitPoint;
-			var items = new T[NodeCapacity];
-			var envelopes = new Envelope[NodeCapacity];
+			var items = new T[SplitLeafCapacity(moved)];
+			var envelopes = new Envelope[items.Length];
 			Array.Copy(node._items, splitPoint, items, 0, moved);
 			Array.Copy(node._itemEnvelopes, splitPoint, envelopes, 0, moved);
 			newNode = Node.CreateLeaf(items, envelopes, moved);
+			node.ReallocateLeaf(splitPoint, SplitLeafCapacity(splitPoint));
+			return newNode;
 		}
 		else
 		{

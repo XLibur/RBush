@@ -99,6 +99,19 @@ public partial class RBush<T, TAccessor>
 		internal void ExtendEnvelope(in Envelope added) =>
 			_envelope = _envelope.Extend(added);
 
+		// Keeps leaf entries [0, count) in new arrays of the given capacity.
+		internal void ReallocateLeaf(int count, int capacity)
+		{
+			var items = new T[capacity];
+			var envelopes = new Envelope[capacity];
+			Array.Copy(_items, items, count);
+			Array.Copy(_itemEnvelopes, envelopes, count);
+			_items = items;
+			_itemEnvelopes = envelopes;
+			Count = count;
+			ResetEnvelope();
+		}
+
 		// Keeps entries [0, count) and drops the rest.
 		internal void Truncate(int count)
 		{
