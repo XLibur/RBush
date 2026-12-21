@@ -322,7 +322,9 @@ public partial class RBush<T, TAccessor> : ISpatialDatabase<T>, ISpatialIndex<T>
 	{
 		ArgumentNullException.ThrowIfNull(items);
 
-		var data = items.ToArray();
+		// The tree is built from sorted keys, so an array is only read and need not be
+		// copied. Anything else is enumerated once, into an array.
+		var data = items as T[] ?? items.ToArray();
 		if (data.Length == 0) return;
 
 		var envelopes = ReadEnvelopes(data, nameof(items));
@@ -377,7 +379,8 @@ public partial class RBush<T, TAccessor> : ISpatialDatabase<T>, ISpatialIndex<T>
 	// Reads every envelope once, checking items and envelopes before the tree changes.
 	private Envelope[] ReadEnvelopes(T[] data, string paramName)
 	{
-		var envelopes = new Envelope[data.Length];
+		// Every element is written below, so the array need not be zeroed.
+		var envelopes = GC.AllocateUninitializedArray<Envelope>(data.Length);
 		for (var i = 0; i < data.Length; i++)
 		{
 			var item = data[i];

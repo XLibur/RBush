@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Runtime.InteropServices;
 
 namespace RBush;
 
@@ -529,13 +530,21 @@ public partial class RBush<T, TAccessor>
 	#endregion
 
 	#region BuildTree
-	// data and envelopes are private copies made by BulkLoad, so they can be
-	// reordered in place. envelopes[i] is always the envelope of data[i].
+	// data and envelopes are read, never changed: envelopes[i] is the envelope of
+	// data[i]. The partial ordering moves small keys, not the items and envelopes:
+	// a key holds no references, so a swap needs no GC write barrier, and it is
+	// 24 bytes rather than 40. keys[j].Index maps sorted position j back to data
+	// and envelopes, and each leaf reads its items and envelopes once, through it.
 	private Node BuildTree(T[] data, Envelope[] envelopes)
 	{
+		// Every element is written below, so the array need not be zeroed.
+		var keys = GC.AllocateUninitializedArray<SortKey>(data.Length);
+		for (var i = 0; i < keys.Length; i++)
+			keys[i] = new SortKey(envelopes[i].MinX, envelopes[i].MinY, i);
+
 		var treeHeight = GetDepth(data.Length);
 		var rootMaxEntries = (int)Math.Ceiling(data.Length / Math.Pow(MaxEntries, treeHeight - 1));
-		return BuildNodes(data, envelopes, 0, data.Length, treeHeight, rootMaxEntries);
+		return BuildNodes(data, envelopes, keys, 0, data.Length, treeHeight, rootMaxEntries);
 	}
 
 	private int GetDepth(int numNodes)
@@ -553,10 +562,10 @@ public partial class RBush<T, TAccessor>
 		return height;
 	}
 
-	// Builds the subtree for data[start..start+count). Instead of sorting, the range is
-	// partially ordered in place (OMT with multi-select): only the slice boundaries are
-	// put in order, the contents of each slice are left unordered.
-	private Node BuildNodes(T[] data, Envelope[] envelopes, int start, int count, int height, int maxEntries)
+	// Builds the subtree for the items that keys[start..start+count) point to. Instead
+	// of sorting, the keys are partially ordered in place (OMT with multi-select): only
+	// the slice boundaries are put in order, the contents of each slice are left unordered.
+	private Node BuildNodes(T[] data, Envelope[] envelopes, SortKey[] keys, int start, int count, int height, int maxEntries)
 	{
 		if (count <= maxEntries)
 		{
@@ -564,12 +573,16 @@ public partial class RBush<T, TAccessor>
 			{
 				var entries = new LeafEntry[count];
 				for (var i = 0; i < count; i++)
-					entries[i] = new LeafEntry(data[start + i], envelopes[start + i]);
+				{
+					var index = keys[start + i].Index;
+					entries[i] = new LeafEntry(data[index], envelopes[index]);
+				}
+
 				return Node.CreateLeaf(entries, count);
 			}
 
 			var single = Node.CreateBranch(height, NodeCapacity);
-			single.AddChild(BuildNodes(data, envelopes, start, count, height - 1, MaxEntries), NodeCapacity);
+			single.AddChild(BuildNodes(data, envelopes, keys, start, count, height - 1, MaxEntries), NodeCapacity);
 			return single;
 		}
 
@@ -577,18 +590,18 @@ public partial class RBush<T, TAccessor>
 		var subSortLength = nodeSize * (int)Math.Ceiling(Math.Sqrt(maxEntries));
 		var end = start + count;
 
-		MultiSelect(data, envelopes, start, end - 1, subSortLength, byX: true);
+		MultiSelect(keys, start, end - 1, subSortLength, byX: true);
 
 		var node = Node.CreateBranch(height, maxEntries);
 		for (var subStart = start; subStart < end; subStart += subSortLength)
 		{
 			var subCount = Math.Min(subSortLength, end - subStart);
-			MultiSelect(data, envelopes, subStart, subStart + subCount - 1, nodeSize, byX: false);
+			MultiSelect(keys, subStart, subStart + subCount - 1, nodeSize, byX: false);
 
 			for (var nodeStart = subStart; nodeStart < subStart + subCount; nodeStart += nodeSize)
 			{
 				var nodeCount = Math.Min(nodeSize, subStart + subCount - nodeStart);
-				node.AddChild(BuildNodes(data, envelopes, nodeStart, nodeCount, height - 1, MaxEntries), NodeCapacity);
+				node.AddChild(BuildNodes(data, envelopes, keys, nodeStart, nodeCount, height - 1, MaxEntries), NodeCapacity);
 			}
 		}
 
@@ -596,13 +609,16 @@ public partial class RBush<T, TAccessor>
 	}
 
 	#region MultiSelect
-	private static double Key(in Envelope envelope, bool byX) =>
-		byX ? envelope.MinX : envelope.MinY;
+	[StructLayout(LayoutKind.Auto)]
+	private readonly record struct SortKey(double MinX, double MinY, int Index);
 
-	// Reorders data[left..right] so that every multiple-of-n offset from left is a
-	// boundary: all items before it have a key <= and all items after a key >=.
+	private static double Key(in SortKey key, bool byX) =>
+		byX ? key.MinX : key.MinY;
+
+	// Reorders keys[left..right] so that every multiple-of-n offset from left is a
+	// boundary: all keys before it are <= and all keys after it are >=.
 	// Uses an explicit stack, so no recursion depth issues.
-	private static void MultiSelect(T[] data, Envelope[] envelopes, int left, int right, int n, bool byX)
+	private static void MultiSelect(SortKey[] keys, int left, int right, int n, bool byX)
 	{
 		var stack = new Stack<(int Left, int Right)>();
 		stack.Push((left, right));
@@ -614,7 +630,7 @@ public partial class RBush<T, TAccessor>
 				continue;
 
 			var mid = left + (int)Math.Ceiling((right - left) / (double)n / 2) * n;
-			Select(data, envelopes, mid, left, right, byX);
+			Select(keys, mid, left, right, byX);
 
 			stack.Push((left, mid));
 			stack.Push((mid, right));
@@ -622,27 +638,27 @@ public partial class RBush<T, TAccessor>
 	}
 
 	// Quickselect with a three-way partition (robust against many equal keys):
-	// afterwards data[k] holds the item that a full sort would put there.
-	private static void Select(T[] data, Envelope[] envelopes, int k, int left, int right, bool byX)
+	// afterwards keys[k] holds the key that a full sort would put there.
+	private static void Select(SortKey[] keys, int k, int left, int right, bool byX)
 	{
 		while (right > left)
 		{
-			var pivot = MedianOfThree(envelopes, left, right, byX);
+			var pivot = MedianOfThree(keys, left, right, byX);
 			var lt = left;
 			var gt = right;
 			var i = left;
 			while (i <= gt)
 			{
-				var c = Key(envelopes[i], byX).CompareTo(pivot);
+				var c = Key(keys[i], byX).CompareTo(pivot);
 				if (c < 0)
 				{
-					Swap(data, envelopes, lt, i);
+					(keys[lt], keys[i]) = (keys[i], keys[lt]);
 					lt++;
 					i++;
 				}
 				else if (c > 0)
 				{
-					Swap(data, envelopes, i, gt);
+					(keys[i], keys[gt]) = (keys[gt], keys[i]);
 					gt--;
 				}
 				else
@@ -660,17 +676,11 @@ public partial class RBush<T, TAccessor>
 		}
 	}
 
-	private static void Swap(T[] data, Envelope[] envelopes, int a, int b)
+	private static double MedianOfThree(SortKey[] keys, int left, int right, bool byX)
 	{
-		(data[a], data[b]) = (data[b], data[a]);
-		(envelopes[a], envelopes[b]) = (envelopes[b], envelopes[a]);
-	}
-
-	private static double MedianOfThree(Envelope[] envelopes, int left, int right, bool byX)
-	{
-		var a = Key(envelopes[left], byX);
-		var b = Key(envelopes[left + ((right - left) >> 1)], byX);
-		var c = Key(envelopes[right], byX);
+		var a = Key(keys[left], byX);
+		var b = Key(keys[left + ((right - left) >> 1)], byX);
+		var c = Key(keys[right], byX);
 		if (a.CompareTo(b) > 0) (a, b) = (b, a);
 		if (b.CompareTo(c) > 0) b = c;
 		return a.CompareTo(b) > 0 ? a : b;

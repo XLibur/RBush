@@ -101,6 +101,19 @@ public class BulkLoadTests
 	}
 
 	[Test]
+	public async Task BulkLoadLeavesTheCallersArrayUnchanged()
+	{
+		var points = MakePoints(500, seed: 7, gridSize: 0);
+		var before = (Point[])points.Clone();
+
+		var tree = new RBush<Point>();
+		tree.BulkLoad(points);
+
+		await Assert.That(points.SequenceEqual(before, s_byReference)).IsTrue();
+		await Assert.That(tree.Count).IsEqualTo(points.Length);
+	}
+
+	[Test]
 	public async Task BulkLoadAllEqualAndSortedInputs()
 	{
 		var same = Enumerable.Range(0, 5000).Select(_ => new Point(1, 1, 2, 2)).ToArray();
