@@ -98,7 +98,7 @@ internal sealed class Scene(int maxEntries)
 		stack.Push(_tree.Root);
 		while (stack.TryPop(out var node))
 		{
-			if (node.Children.Count == 0)
+			if (node.Count == 0)
 				continue;
 
 			var e = node.Envelope;
@@ -107,7 +107,7 @@ internal sealed class Scene(int maxEntries)
 				continue;
 
 			foreach (var child in node.Children)
-				stack.Push((RBush<Box>.Node)child);
+				stack.Push(child);
 		}
 
 		return [.. flat];

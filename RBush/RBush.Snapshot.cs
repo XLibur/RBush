@@ -2,15 +2,15 @@ using System.Diagnostics.CodeAnalysis;
 
 namespace RBush;
 
-public partial class RBush<T>
+public partial class RBush<T, TAccessor>
 {
 	/// <summary>
-	/// Copies the tree's structure into a snapshot that can be serialized and
-	/// loaded again with <see cref="FromSnapshot(RBushSnapshot{T}, IEqualityComparer{T}?)"/>.
+	/// Copies the tree's structure into a snapshot that can be serialized and loaded
+	/// again with <see cref="FromSnapshot(RBushSnapshot{T}, TAccessor, IEqualityComparer{T}?)"/>.
 	/// </summary>
 	/// <remarks>
 	/// The snapshot holds references to the tree's items, not copies.
-	/// The equality comparer is not part of the snapshot.
+	/// The equality comparer and the accessor are not part of the snapshot.
 	/// </remarks>
 	/// <returns>A snapshot of the tree.</returns>
 	public RBushSnapshot<T> ToSnapshot() =>
@@ -24,18 +24,12 @@ public partial class RBush<T>
 
 	private static RBushSnapshotNode<T> ToSnapshotNode(Node node)
 	{
-		var children = node.Items;
 		if (node.IsLeaf)
-		{
-			var items = new T[children.Count];
-			for (var i = 0; i < items.Length; i++)
-				items[i] = (T)children[i];
-			return new RBushSnapshotNode<T> { Height = 1, Items = items };
-		}
+			return new RBushSnapshotNode<T> { Height = 1, Items = node.Items.ToArray() };
 
-		var nodes = new RBushSnapshotNode<T>[children.Count];
+		var nodes = new RBushSnapshotNode<T>[node.Count];
 		for (var i = 0; i < nodes.Length; i++)
-			nodes[i] = ToSnapshotNode((Node)children[i]);
+			nodes[i] = ToSnapshotNode(node._children[i]);
 		return new RBushSnapshotNode<T> { Height = node.Height, Children = nodes };
 	}
 
@@ -44,10 +38,11 @@ public partial class RBush<T>
 	/// node structure, without sorting the items again as <see cref="BulkLoad(IEnumerable{T})"/> does.
 	/// </summary>
 	/// <remarks>
-	/// The snapshot is checked in full before the tree is built. Node envelopes are
-	/// computed from the items.
+	/// The snapshot is checked in full before the tree is built. Item envelopes are
+	/// read with <paramref name="accessor"/>, and node envelopes are computed from them.
 	/// </remarks>
 	/// <param name="snapshot">The snapshot to load.</param>
+	/// <param name="accessor">Reads the envelope of an element.</param>
 	/// <param name="comparer">
 	/// The equality comparer for the new tree, or <see langword="null"/> for
 	/// <see cref="EqualityComparer{T}.Default"/>.
@@ -61,7 +56,17 @@ public partial class RBush<T>
 	/// does not match the items.
 	/// </exception>
 	[SuppressMessage("Design", "CA1000:Do not declare static members on generic types", Justification = "A factory belongs on the type it builds.")]
-	public static RBush<T> FromSnapshot(RBushSnapshot<T> snapshot, IEqualityComparer<T>? comparer = null)
+	public static RBush<T, TAccessor> FromSnapshot(RBushSnapshot<T> snapshot, TAccessor accessor = default, IEqualityComparer<T>? comparer = null)
+	{
+		CheckSnapshotHeader(snapshot);
+
+		var tree = new RBush<T, TAccessor>(accessor, snapshot.MaxEntries, comparer);
+		tree.LoadSnapshot(snapshot);
+		return tree;
+	}
+
+	// Checks what must hold before a tree can be created for the snapshot.
+	private protected static void CheckSnapshotHeader(RBushSnapshot<T> snapshot)
 	{
 		ArgumentNullException.ThrowIfNull(snapshot);
 
@@ -71,18 +76,20 @@ public partial class RBush<T>
 			throw InvalidSnapshot($"MaxEntries is {snapshot.MaxEntries}; the minimum is {MinimumMaxEntries}.");
 		if (snapshot.Root is null)
 			throw InvalidSnapshot("Root is null.");
+	}
 
-		var tree = new RBush<T>(snapshot.MaxEntries, comparer ?? EqualityComparer<T>.Default);
+	// Replaces this (new, empty) tree's contents with the snapshot's, after checking it.
+	private protected void LoadSnapshot(RBushSnapshot<T> snapshot)
+	{
 		var visited = new HashSet<RBushSnapshotNode<T>>(ReferenceEqualityComparer.Instance);
 		long items = 0;
-		var root = tree.FromSnapshotNode(snapshot.Root, snapshot.Root.Height, isRoot: true, visited, ref items);
+		var root = FromSnapshotNode(snapshot.Root, snapshot.Root.Height, isRoot: true, visited, ref items);
 
 		if (items != snapshot.Count)
 			throw InvalidSnapshot($"Count is {snapshot.Count} but the snapshot holds {items} items.");
 
-		tree.Root = root;
-		tree.Count = snapshot.Count;
-		return tree;
+		Root = root;
+		Count = snapshot.Count;
 	}
 
 	private Node FromSnapshotNode(
@@ -98,7 +105,8 @@ public partial class RBush<T>
 			throw InvalidSnapshot($"A node has height {node.Height}; expected {expectedHeight}.");
 
 		var isLeaf = node.Height == 1;
-		var (present, absent) = isLeaf ? (node.Items?.Count ?? 0, node.Children?.Count ?? 0) : (node.Children?.Count ?? 0, node.Items?.Count ?? 0);
+		var present = (isLeaf ? node.Items?.Count : node.Children?.Count) ?? 0;
+		var absent = (isLeaf ? node.Children?.Count : node.Items?.Count) ?? 0;
 		if (absent != 0)
 			throw InvalidSnapshot(isLeaf ? "A leaf has child nodes." : $"A node at height {node.Height} has items.");
 		if (present > MaxEntries)
@@ -106,32 +114,37 @@ public partial class RBush<T>
 		if (present == 0 && !(isRoot && isLeaf))
 			throw InvalidSnapshot($"A node at height {node.Height} below the root is empty.");
 
-		var children = new List<ISpatialData>(present);
 		if (isLeaf)
 		{
+			var items = new T[present];
+			var envelopes = new Envelope[present];
 			for (var i = 0; i < present; i++)
 			{
 				var item = node.Items![i];
 				if (item is null)
 					throw InvalidSnapshot("A leaf holds a null item.");
-				if (!item.Envelope.IsValid())
-					throw InvalidSnapshot($"An item has an invalid envelope {item.Envelope}.");
-				children.Add(item);
+
+				var envelope = _accessor.GetEnvelope(item);
+				if (!envelope.IsValid())
+					throw InvalidSnapshot($"An item has an invalid envelope {envelope}.");
+
+				items[i] = item;
+				envelopes[i] = envelope;
 			}
 
 			itemCount += present;
-		}
-		else
-		{
-			for (var i = 0; i < present; i++)
-			{
-				var child = node.Children![i]
-					?? throw InvalidSnapshot($"A node at height {node.Height} has a null child.");
-				children.Add(FromSnapshotNode(child, node.Height - 1, isRoot: false, visited, ref itemCount));
-			}
+			return Node.CreateLeaf(items, envelopes, present);
 		}
 
-		return new Node(children, node.Height);
+		var branch = Node.CreateBranch(node.Height, present);
+		for (var i = 0; i < present; i++)
+		{
+			var child = node.Children![i]
+				?? throw InvalidSnapshot($"A node at height {node.Height} has a null child.");
+			branch.AddChild(FromSnapshotNode(child, node.Height - 1, isRoot: false, visited, ref itemCount), NodeCapacity);
+		}
+
+		return branch;
 	}
 
 	// Errors name FromSnapshot's parameter, including those raised while walking the snapshot's nodes.

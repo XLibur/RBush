@@ -114,7 +114,7 @@ public class SnapshotAndDiagnosticsTests
 			else
 			{
 				foreach (var child in node.Children)
-					pending.Push((RBush<Box>.Node)child);
+					pending.Push(child);
 			}
 		}
 

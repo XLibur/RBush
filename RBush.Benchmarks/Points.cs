@@ -1,4 +1,4 @@
-#pragma warning disable CA1815, MA0048
+#pragma warning disable CA1815, MA0048, MA0008
 namespace RBush.Benchmarks;
 
 public sealed class PointC(double x, double y) : ISpatialData
@@ -13,4 +13,15 @@ public sealed class PointC(double x, double y) : ISpatialData
 public readonly struct PointS(PointC inner) : ISpatialData
 {
 	public ref readonly Envelope Envelope => ref inner.Envelope;
+}
+
+// A struct item that does not implement ISpatialData; read through PointVAccessor.
+public readonly record struct PointV(double X, double Y)
+{
+	public Envelope Envelope => new(X, Y, X, Y);
+}
+
+public readonly struct PointVAccessor : IEnvelopeAccessor<PointV>
+{
+	public Envelope GetEnvelope(in PointV item) => item.Envelope;
 }
