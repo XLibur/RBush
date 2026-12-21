@@ -61,6 +61,7 @@ public class SnapshotAndDiagnosticsTests
 	private static RBushSnapshot<Box> ValidSnapshot() =>
 		new()
 		{
+			Version = 1,
 			MaxEntries = 4,
 			Count = 2,
 			Root = new RBushSnapshotNode<Box>
@@ -204,13 +205,23 @@ public class SnapshotAndDiagnosticsTests
 		await Assert.That(json).DoesNotContain("Envelope");
 	}
 
+	[Test]
+	public async Task DeserializingWithoutVersionFails()
+	{
+		var json = JsonSerializer.Serialize(new RBush<Site>().ToSnapshot())
+			.Replace("\"Version\":1,", "", StringComparison.Ordinal);
+
+		await Assert.That(json).DoesNotContain("Version");
+		_ = Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<RBushSnapshot<Site>>(json));
+	}
+
 	// Keyed by text the error message must contain.
 	private static readonly Dictionary<string, Func<RBushSnapshot<Box>>> s_invalidSnapshots = new(StringComparer.Ordinal)
 	{
 		["Version 2"] = () => new() { Version = 2, MaxEntries = 4, Count = 2, Root = ValidSnapshot().Root },
-		["minimum is 4"] = () => new() { MaxEntries = 3, Count = 2, Root = ValidSnapshot().Root },
-		["Root is null"] = () => new() { MaxEntries = 4, Count = 0, Root = null! },
-		["Count is 3"] = () => new() { MaxEntries = 4, Count = 3, Root = ValidSnapshot().Root },
+		["minimum is 4"] = () => new() { Version = 1, MaxEntries = 3, Count = 2, Root = ValidSnapshot().Root },
+		["Root is null"] = () => new() { Version = 1, MaxEntries = 4, Count = 0, Root = null! },
+		["Count is 3"] = () => new() { Version = 1, MaxEntries = 4, Count = 3, Root = ValidSnapshot().Root },
 		["expected 2"] = () => WithRoot(new() { Height = 3, Children = ValidSnapshot().Root.Children }, count: 2),
 		["height 2 below the root is empty"] = () => WithRoot(new() { Height = 2, Children = [] }, count: 0),
 		["height 1 below the root is empty"] = () => WithRoot(new() { Height = 2, Children = [new() { Height = 1, Items = [] }] }, count: 0),
@@ -229,7 +240,7 @@ public class SnapshotAndDiagnosticsTests
 	};
 
 	private static RBushSnapshot<Box> WithRoot(RBushSnapshotNode<Box> root, int count) =>
-		new() { MaxEntries = 4, Count = count, Root = root };
+		new() { Version = 1, MaxEntries = 4, Count = count, Root = root };
 
 	public static IEnumerable<string> InvalidSnapshotReasons() => s_invalidSnapshots.Keys;
 

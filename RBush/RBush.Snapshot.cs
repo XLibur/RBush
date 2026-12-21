@@ -16,6 +16,7 @@ public partial class RBush<T>
 	public RBushSnapshot<T> ToSnapshot() =>
 		new()
 		{
+			Version = RBushSnapshot<T>.CurrentVersion,
 			MaxEntries = MaxEntries,
 			Count = Count,
 			Root = ToSnapshotNode(Root),

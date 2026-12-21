@@ -17,8 +17,11 @@ public sealed class RBushSnapshot<T>
 	/// <summary>The snapshot format version that this library writes and reads.</summary>
 	public const int CurrentVersion = 1;
 
-	/// <summary>The snapshot format version.</summary>
-	public int Version { get; init; } = CurrentVersion;
+	/// <summary>
+	/// The snapshot format version. Required, so that data without a version is
+	/// rejected instead of being read as the current format.
+	/// </summary>
+	public required int Version { get; init; }
 
 	/// <summary>The tree's <see cref="RBush{T}.MaxEntries"/>.</summary>
 	public int MaxEntries { get; init; }
