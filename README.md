@@ -122,6 +122,27 @@ equality testing.
 tree.Clear();
 ```
 
+### Saving and Loading a Tree
+
+```csharp
+RBushSnapshot<T> snapshot = tree.ToSnapshot();
+string json = JsonSerializer.Serialize(snapshot);
+
+var loaded = RBush<T>.FromSnapshot(JsonSerializer.Deserialize<RBushSnapshot<T>>(json)!);
+```
+
+A snapshot keeps the tree's node structure, so loading it does not sort the items again as `BulkLoad` does. It is plain data with public properties, so any serializer can write it. Your serializer settings decide how each item is written. Node envelopes are not stored: `FromSnapshot` computes them from the items. It checks the whole snapshot first and throws `ArgumentException` if the snapshot is not valid. The equality comparer is not saved: pass it to `FromSnapshot`.
+
+### Diagnostics
+
+```csharp
+tree.Validate();                    // throws InvalidOperationException if the tree is inconsistent
+RBushStats stats = tree.GetStats(); // Count, Height, NodeCount, LeafCount, MaxEntries, FillRatio
+int capacity = tree.MaxEntries;     // the node capacity in use, after the minimum of 4 is applied
+```
+
+`Validate` walks the whole tree. It finds stale node envelopes, which happen when an item's envelope changes while the item is in the tree.
+
 ## Thread Safety
 
 Any number of threads can search the tree at the same time (`Search` and `Knn`) as long as no thread is changing it. `Insert`, `BulkLoad`, `Delete` and `Clear` need exclusive access: do not run them at the same time as each other or as a search.

@@ -42,7 +42,7 @@ public partial class RBush<T>
 		// child index + 1. Comparing keys then equals comparing positions in a
 		// depth-first walk (a parent sorts before its children), which is the
 		// order Search() returns items in.
-		var bits = BitOperations.Log2((uint)_maxEntries + 1) + 1;
+		var bits = BitOperations.Log2((uint)MaxEntries + 1) + 1;
 		var rootHeight = Root.Height;
 		if (bits * rootHeight > 63)
 			return null;
