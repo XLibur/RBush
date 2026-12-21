@@ -380,10 +380,20 @@ public partial class RBush<T, TAccessor>
 		{
 			if (node.IsLeaf)
 			{
+				// Entries are large (an envelope and an item), so sort their indices
+				// with the keys and then move each entry once.
 				var entries = node.Entries.AsSpan(0, count);
 				for (var i = 0; i < count; i++)
 					keys[i] = entries[i].Envelope;
-				return SortAndSplit(keys, entries);
+
+				Span<int> order = count <= StackLimit ? stackalloc int[StackLimit] : new int[count];
+				order = order[..count];
+				for (var i = 0; i < count; i++)
+					order[i] = i;
+
+				var splitPoint = SortAndSplit(keys, order);
+				Permute(entries, order);
+				return splitPoint;
 			}
 
 			var children = node.ChildNodes.AsSpan(0, count);
@@ -401,6 +411,30 @@ public partial class RBush<T, TAccessor>
 
 	// Sorts entries by min x and by min y, keeps the axis whose candidate splits have
 	// the smaller total margin, and returns the best split index along it.
+	// Puts values[order[i]] at position i, following each cycle of the permutation.
+	// order is used as scratch and is left as the identity.
+	private static void Permute(Span<LeafEntry> values, Span<int> order)
+	{
+		for (var start = 0; start < order.Length; start++)
+		{
+			if (order[start] == start)
+				continue;
+
+			var first = values[start];
+			var at = start;
+			while (order[at] != start)
+			{
+				var from = order[at];
+				values[at] = values[from];
+				order[at] = at;
+				at = from;
+			}
+
+			values[at] = first;
+			order[at] = at;
+		}
+	}
+
 	private int SortAndSplit<TValue>(Span<Envelope> keys, Span<TValue> values)
 	{
 		keys.Sort(values, default(EnvelopeOrder.ByMinX));
