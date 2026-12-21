@@ -7,6 +7,12 @@
 
 ## Unreleased
 
+### ✨ Features
+
+- **Save and load a tree with `ToSnapshot` and `FromSnapshot`.** `RBushSnapshot<T>` is plain data that any serializer can write. Loading keeps the saved node structure, so the items are not sorted again. Node envelopes are computed from the items, and the whole snapshot is checked before the tree is built ([#31](https://github.com/XLibur/RBush/issues/31)).
+- **`Validate()` and `GetStats()`.** `Validate` throws `InvalidOperationException` if the tree is inconsistent, for example after an item's envelope changed while the item was in the tree. `GetStats` returns an `RBushStats` with count, height, node and leaf counts, max entries and fill ratio ([#32](https://github.com/XLibur/RBush/issues/32)).
+- **`MaxEntries` property.** It returns the node capacity in use, after the minimum of 4 is applied ([#33](https://github.com/XLibur/RBush/issues/33)).
+
 ## v5.0.0 - 2026-10-31
 
 ### 💥 Breaking Changes

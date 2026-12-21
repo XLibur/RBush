@@ -262,7 +262,7 @@ public partial class RBush<T>
 
 		while (--depth >= 0)
 		{
-			if (path[depth].Items.Count > _maxEntries)
+			if (path[depth].Items.Count > MaxEntries)
 			{
 				var newNode = SplitNode(path[depth]);
 				if (depth == 0)
@@ -392,19 +392,19 @@ public partial class RBush<T>
 	private Node BuildTree(T[] data)
 	{
 		var treeHeight = GetDepth(data.Length);
-		var rootMaxEntries = (int)Math.Ceiling(data.Length / Math.Pow(_maxEntries, treeHeight - 1));
+		var rootMaxEntries = (int)Math.Ceiling(data.Length / Math.Pow(MaxEntries, treeHeight - 1));
 		return BuildNodes(data, 0, data.Length, treeHeight, rootMaxEntries);
 	}
 
 	private int GetDepth(int numNodes)
 	{
-		// Smallest height h such that _maxEntries^h >= numNodes. Integer
+		// Smallest height h such that MaxEntries^h >= numNodes. Integer
 		// arithmetic avoids floating-point error in Math.Log for exact powers.
 		var height = 0;
 		long capacity = 1;
 		while (capacity < numNodes)
 		{
-			capacity *= _maxEntries;
+			capacity *= MaxEntries;
 			height++;
 		}
 
@@ -422,7 +422,7 @@ public partial class RBush<T>
 				? new Node(ToItemList(data, start, count), height)
 				: new Node(
 					[
-						BuildNodes(data, start, count, height - 1, _maxEntries),
+						BuildNodes(data, start, count, height - 1, MaxEntries),
 					],
 					height);
 		}
@@ -442,7 +442,7 @@ public partial class RBush<T>
 			for (var nodeStart = subStart; nodeStart < subStart + subCount; nodeStart += nodeSize)
 			{
 				var nodeCount = Math.Min(nodeSize, subStart + subCount - nodeStart);
-				children.Add(BuildNodes(data, nodeStart, nodeCount, height - 1, _maxEntries));
+				children.Add(BuildNodes(data, nodeStart, nodeCount, height - 1, MaxEntries));
 			}
 		}
 

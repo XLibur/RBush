@@ -28,7 +28,6 @@ public partial class RBush<T> : ISpatialDatabase<T>, ISpatialIndex<T> where T : 
 	private const double DefaultFillFactor = 0.4;
 
 	private readonly IEqualityComparer<T> _comparer;
-	private readonly int _maxEntries;
 	private readonly int _minEntries;
 
 	/// <summary>
@@ -69,8 +68,8 @@ public partial class RBush<T> : ISpatialDatabase<T>, ISpatialIndex<T> where T : 
 		ArgumentNullException.ThrowIfNull(comparer);
 
 		_comparer = comparer;
-		_maxEntries = Math.Max(MinimumMaxEntries, maxEntries);
-		_minEntries = Math.Max(MinimumMinEntries, (int)Math.Ceiling(_maxEntries * DefaultFillFactor));
+		MaxEntries = Math.Max(MinimumMaxEntries, maxEntries);
+		_minEntries = Math.Max(MinimumMinEntries, (int)Math.Ceiling(MaxEntries * DefaultFillFactor));
 
 		Clear();
 	}
@@ -79,6 +78,12 @@ public partial class RBush<T> : ISpatialDatabase<T>, ISpatialIndex<T> where T : 
 	/// Gets the number of items currently stored in the <see cref="RBush{T}"/>
 	/// </summary>
 	public int Count { get; private set; }
+
+	/// <summary>
+	/// Gets the most children a node may hold: the <c>maxEntries</c> given to the
+	/// constructor, raised to at least 4.
+	/// </summary>
+	public int MaxEntries { get; }
 
 	/// <summary>
 	/// Removes all elements from the <see cref="RBush{T}"/>.
@@ -300,7 +305,7 @@ public partial class RBush<T> : ISpatialDatabase<T>, ISpatialIndex<T> where T : 
 		ValidateEnvelopes(data, nameof(items));
 
 		if (Root.IsLeaf &&
-			Root.Items.Count + data.Length < _maxEntries)
+			Root.Items.Count + data.Length < MaxEntries)
 		{
 			foreach (var i in data)
 				Insert(i);
@@ -323,7 +328,7 @@ public partial class RBush<T> : ISpatialDatabase<T>, ISpatialIndex<T> where T : 
 		}
 		else if (Root.Height == dataRoot.Height)
 		{
-			if (Root.Items.Count + dataRoot.Items.Count <= _maxEntries)
+			if (Root.Items.Count + dataRoot.Items.Count <= MaxEntries)
 			{
 				foreach (var isd in dataRoot.Items)
 					Root.Add(isd);
