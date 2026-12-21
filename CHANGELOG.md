@@ -7,11 +7,29 @@
 
 ## Unreleased
 
+### 💥 Breaking Changes
+
+- **`Node.Children` holds only child nodes, and leaf items are in `Node.Items`.** Both are now `ReadOnlySpan`s: `Children` is a `ReadOnlySpan<Node>`, empty for a leaf, and `Items` is a `ReadOnlySpan<T>`, empty for any other node. `Node.Count` gives the number of entries. Code that walked `Children` and cast each entry to `Node` or `T` must read `Items` for leaves and `Children` for other nodes ([#34](https://github.com/XLibur/RBush/issues/34)).
+- **`RBush<T>` derives from `RBush<T, SpatialDataAccessor<T>>`, and `Node` is declared there.** `RBush<T>.Node` still compiles. `Node` is now sealed.
+- **`Knn` is an instance method on the tree.** Calls such as `tree.Knn(10, x, y)` compile unchanged and now use it. The `RBushExtensions.Knn` extension stays for other `ISpatialIndex<T>` implementations.
+- **The tree stores each item's envelope when the item is added.** Searches use the stored envelope. An item whose envelope changed while it was in the tree was already unsupported. It is now found by its old envelope until it is moved with `Update`, and `Validate()` reports it.
+
 ### ✨ Features
 
 - **Save and load a tree with `ToSnapshot` and `FromSnapshot`.** `RBushSnapshot<T>` is plain data that any serializer can write. Loading keeps the saved node structure, so the items are not sorted again. Node envelopes are computed from the items, and the whole snapshot is checked before the tree is built ([#31](https://github.com/XLibur/RBush/issues/31)).
 - **`Validate()` and `GetStats()`.** `Validate` throws `InvalidOperationException` if the tree is inconsistent, for example after an item's envelope changed while the item was in the tree. `GetStats` returns an `RBushStats` with count, height, node and leaf counts, max entries and fill ratio ([#32](https://github.com/XLibur/RBush/issues/32)).
 - **`MaxEntries` property.** It returns the node capacity in use, after the minimum of 4 is applied ([#33](https://github.com/XLibur/RBush/issues/33)).
+- **Index items that do not implement `ISpatialData`.** `RBush<T, TAccessor>` reads envelopes through a struct that implements `IEnvelopeAccessor<T>`. The call is inlined, and the accessor can hold state. `RBushFactory.Create` builds a tree from a lambda (`DelegateAccessor<T>`), or bulk-loads items and infers both type arguments. Struct items are stored without boxing ([#34](https://github.com/XLibur/RBush/issues/34)).
+
+### ⚡ Performance
+
+- **Faster inserts, searches, KNN and deletes.** Leaves now store each item's envelope next to the item, in arrays, so searches, splits and KNN read envelopes from contiguous memory instead of calling `ISpatialData.Envelope` on each item. Struct items are no longer boxed. With 100,000 items and `maxEntries` 9 (.NET 8):
+  - `Insert`: 85.6 ms to 57.5 ms for class items (33% faster), and 89.4 ms to 53.9 ms for struct items (40% faster).
+  - `Search(Envelope)`, 1,000 windows: 22% faster for class items and 36% faster for struct items.
+  - `Search()` of every item: 31% faster.
+  - `Knn` with k = 10: 25% faster, or 22% faster with a predicate. `Knn` with `maxDistance` is unchanged.
+  - `Delete`: 20% faster. `BulkLoad`: 9% faster. Inserting into a bulk-loaded tree: 16% faster.
+- **Memory cost.** Each stored item takes 32 more bytes, for its envelope. `BulkLoad` allocates about 2.6 times as much as before (4.1 MB to 10.5 MB for 100,000 items): the stored envelopes, plus a temporary envelope array used to sort the items. `Insert` of class items allocates 18% more, and `Insert` of struct items allocates 10% less.
 
 ## v5.0.0 - 2026-10-31
 
