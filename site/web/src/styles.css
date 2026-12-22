@@ -108,3 +108,4 @@ footer { margin-top: 36px; color: var(--muted); font-size: 0.82rem; line-height:
 .sweep-table th, .sweep-table td { text-align: right; padding: 3px 6px; border-bottom: 1px solid var(--border); }
 .sweep-table th { color: var(--muted); font-weight: 500; }
 @media (max-width: 960px) { .charts { grid-template-columns: 1fr; } }
+.pin-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
