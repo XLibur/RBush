@@ -1,5 +1,6 @@
 import type { ComponentType } from 'react';
 import { CollisionDemo } from './CollisionDemo';
+import { GeoDemo } from './GeoDemo';
 import { KnnDemo } from './KnnDemo';
 import { RangeDemo } from './RangeDemo';
 import { SweepDemo } from './SweepDemo';
@@ -88,5 +89,22 @@ tree.BulkLoad(boxes);
 Console.WriteLine(tree.MaxEntries);         // 16
 Console.WriteLine(tree.GetStats().Height);`,
     Component: SweepDemo,
+  },
+  {
+    id: 'cities',
+    title: 'World cities (GIS)',
+    summary:
+      'A GIS layer of 1,251 cities, indexed by longitude and latitude from a plain record through a lambda. Find what is in view, what lies within a radius, and the nearest cities, by great-circle distance.',
+    code: `record City(string Name, int Population, double Lon, double Lat);
+
+// No ISpatialData needed: the tree reads envelopes through the lambda.
+var tree = RBushFactory.Create(cities, c => new Envelope(c.Lon, c.Lat, c.Lon, c.Lat));
+
+var inView = tree.Search(new Envelope(minLon, minLat, maxLon, maxLat));
+
+// Within a radius: search the enclosing lon/lat box, then check the real distance.
+var near = tree.Search(BoxAround(lon, lat, km))
+    .Where(c => GreatCircleKm(lon, lat, c.Lon, c.Lat) <= km);`,
+    Component: GeoDemo,
   },
 ];
