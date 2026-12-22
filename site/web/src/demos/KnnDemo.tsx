@@ -11,6 +11,8 @@ export function KnnDemo() {
   const [k, setK] = useState(10);
   const [maxDistance, setMaxDistance] = useState(0);
   const [cursor, setCursor] = useState<WorldPoint>({ x: 800, y: 500 });
+  // A pinned point stays put while the pointer moves, so the walk can be stepped through.
+  const [pinned, setPinned] = useState(false);
   const [showWalk, setShowWalk] = useState(true);
   // null shows the whole walk; a number replays it up to that step.
   const [step, setStep] = useState<number | null>(null);
@@ -101,14 +103,32 @@ export function KnnDemo() {
       ctx.beginPath();
       ctx.arc(cursor.x, cursor.y, 5 / scale, 0, Math.PI * 2);
       ctx.fill();
+      if (pinned) {
+        ctx.strokeStyle = '#facc15';
+        ctx.lineWidth = 2 / scale;
+        ctx.beginPath();
+        ctx.arc(cursor.x, cursor.y, 10 / scale, 0, Math.PI * 2);
+        ctx.stroke();
+      }
     },
-    [items, result, cursor, maxDistance, showWalk, shown, step, foundSoFar],
+    [items, result, cursor, maxDistance, showWalk, shown, step, foundSoFar, pinned],
   );
 
   return (
     <DemoFrame
-      canvas={<WorldCanvas draw={draw} onPointerMove={setCursor} onPointerDown={setCursor} cursor="none" />}
-      hint="Move the pointer. Knn() walks the tree best-first: it always opens the nearest box in its queue, and stops once k items are nearer than anything left. Dashed boxes were queued but never opened."
+      canvas={
+        <WorldCanvas
+          draw={draw}
+          onPointerMove={(p) => !pinned && setCursor(p)}
+          onPointerDown={(p) => {
+            // Click pins the point where you click; click again to let it follow the pointer.
+            setCursor(p);
+            setPinned(!pinned);
+          }}
+          cursor={pinned ? 'crosshair' : 'none'}
+        />
+      }
+      hint="Move the pointer, or click to pin the point and click again to unpin it. Knn() walks the tree best-first: it always opens the nearest box in its queue, and stops once k items are nearer than anything left. Dashed boxes were queued but never opened."
       controls={
         <>
           <Panel title="Query">
@@ -131,6 +151,14 @@ export function KnnDemo() {
           </Panel>
           <Panel title="Best-first walk">
             <Toggle label="Show the walk" checked={showWalk} onChange={setShowWalk} />
+            <div className="pin-row">
+              <span className="note">
+                {pinned ? 'Point pinned. Click the map to unpin.' : 'Point follows the pointer. Click the map to pin it.'}
+              </span>
+              <button type="button" className="button" onClick={() => setPinned(!pinned)}>
+                {pinned ? 'Unpin' : 'Pin here'}
+              </button>
+            </div>
             {showWalk && result && (
               <>
                 <Slider
@@ -148,7 +176,11 @@ export function KnnDemo() {
                   type="button"
                   className="button"
                   onClick={() => {
-                    if (!playing) setStep(1);
+                    if (!playing) {
+                      // Replaying needs a fixed point: pin it where it is.
+                      setPinned(true);
+                      setStep(1);
+                    }
                     setPlaying(!playing);
                   }}
                 >

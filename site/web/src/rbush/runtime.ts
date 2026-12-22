@@ -25,6 +25,12 @@ interface RBushInterop {
   LeafFill(handle: number): ArrayLike<number>;
   Overlap(handle: number): ArrayLike<number>;
   Sweep(flatItems: Float64Array, maxEntries: Int32Array, flatQueries: Float64Array): ArrayLike<number>;
+  GeoCreate(flat: Float64Array): number;
+  GeoDispose(handle: number): void;
+  GeoSearch(handle: number, minLon: number, minLat: number, maxLon: number, maxLat: number): Ids;
+  GeoWithin(handle: number, lon: number, lat: number, km: number): ArrayLike<number>;
+  GeoKnnFlat(handle: number, lon: number, lat: number, k: number, minPopulation: number): Ids;
+  GeoNearestExact(handle: number, lon: number, lat: number, k: number, minPopulation: number): Ids;
 }
 
 export interface Rect {
@@ -251,5 +257,66 @@ export class Scene {
       });
     }
     return points;
+  }
+}
+
+/** A lon/lat box, in degrees. */
+export interface GeoBox {
+  minLon: number;
+  minLat: number;
+  maxLon: number;
+  maxLat: number;
+}
+
+export interface WithinResult {
+  /** The boxes searched: two when the circle crosses the 180th meridian. */
+  boxes: GeoBox[];
+  /** Ids the box search returned. */
+  candidates: number[];
+  /** The candidates within the radius by great-circle distance. */
+  matches: number[];
+}
+
+/** Cities in an RBush&lt;City, DelegateAccessor&lt;City&gt;&gt; inside .NET, indexed by lon (x) and lat (y). Ids are input positions. */
+export class GeoScene {
+  readonly #api: RBushInterop;
+  readonly #handle: number;
+
+  /** `flat` holds lon, lat, population per city. */
+  constructor(api: RBushInterop, flat: Float64Array) {
+    this.#api = api;
+    this.#handle = api.GeoCreate(flat);
+  }
+
+  dispose() {
+    this.#api.GeoDispose(this.#handle);
+  }
+
+  search(b: GeoBox): Ids {
+    return this.#api.GeoSearch(this.#handle, b.minLon, b.minLat, b.maxLon, b.maxLat);
+  }
+
+  within(lon: number, lat: number, km: number): WithinResult {
+    const flat = this.#api.GeoWithin(this.#handle, lon, lat, km);
+    let o = 0;
+    const boxCount = flat[o++];
+    const boxes: GeoBox[] = [];
+    for (let i = 0; i < boxCount; i++, o += 4) {
+      boxes.push({ minLon: flat[o], minLat: flat[o + 1], maxLon: flat[o + 2], maxLat: flat[o + 3] });
+    }
+    const candidateCount = flat[o++];
+    const candidates = Array.from(flat).slice(o, o + candidateCount);
+    const matches = Array.from(flat).slice(o + candidateCount);
+    return { boxes, candidates, matches };
+  }
+
+  /** Knn as is, measuring distance in flat lon/lat degrees. */
+  knnFlat(lon: number, lat: number, k: number, minPopulation: number): number[] {
+    return Array.from(this.#api.GeoKnnFlat(this.#handle, lon, lat, k, minPopulation));
+  }
+
+  /** The k nearest by great-circle distance, nearest first. */
+  nearestExact(lon: number, lat: number, k: number, minPopulation: number): number[] {
+    return Array.from(this.#api.GeoNearestExact(this.#handle, lon, lat, k, minPopulation));
   }
 }
