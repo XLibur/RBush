@@ -114,4 +114,34 @@ internal static partial class RBushInterop
 	[JSExport]
 	internal static double[] Sweep(double[] flatItems, int[] maxEntries, double[] flatQueries) =>
 		Scene.Sweep(flatItems, maxEntries, flatQueries);
+
+	private static readonly Dictionary<int, GeoScene> s_geoScenes = [];
+
+	// flat holds lon, lat, population per city.
+	[JSExport]
+	internal static int GeoCreate(double[] flat)
+	{
+		var handle = s_nextHandle++;
+		s_geoScenes.Add(handle, new GeoScene(flat));
+		return handle;
+	}
+
+	[JSExport]
+	internal static void GeoDispose(int handle) => s_geoScenes.Remove(handle);
+
+	[JSExport]
+	internal static int[] GeoSearch(int handle, double minLon, double minLat, double maxLon, double maxLat) =>
+		s_geoScenes[handle].Search(new Envelope(minLon, minLat, maxLon, maxLat));
+
+	[JSExport]
+	internal static double[] GeoWithin(int handle, double lon, double lat, double km) =>
+		s_geoScenes[handle].Within(lon, lat, km);
+
+	[JSExport]
+	internal static int[] GeoKnnFlat(int handle, double lon, double lat, int k, int minPopulation) =>
+		s_geoScenes[handle].KnnFlat(lon, lat, k, minPopulation);
+
+	[JSExport]
+	internal static int[] GeoNearestExact(int handle, double lon, double lat, int k, int minPopulation) =>
+		s_geoScenes[handle].NearestExact(lon, lat, k, minPopulation);
 }
