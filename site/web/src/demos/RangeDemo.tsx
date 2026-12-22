@@ -3,7 +3,7 @@ import { Panel, Segmented, Slider, Stats, Toggle, int, ms } from '../components/
 import { DemoFrame } from '../components/DemoFrame';
 import { WorldCanvas, type WorldPoint } from '../components/WorldCanvas';
 import { WORLD, generate, normalize, rng, type Distribution } from '../lib/data';
-import { drawItems, drawNodes, drawSelected, strokeRect } from '../lib/draw';
+import { TRACE_COLORS, drawItems, drawNodes, drawSearchTrace, drawSelected, strokeRect } from '../lib/draw';
 import type { Rect, SearchComparison } from '../rbush/runtime';
 import { useScene } from '../rbush/useRBush';
 
@@ -16,6 +16,7 @@ export function RangeDemo() {
   const [count, setCount] = useState(10_000);
   const [mode, setMode] = useState<Mode>('intersects');
   const [showNodes, setShowNodes] = useState(false);
+  const [showTrace, setShowTrace] = useState(true);
   const [windowSize, setWindowSize] = useState(100);
   const [selection, setSelection] = useState<Rect>({ minX: 600, minY: 340, maxX: 1000, maxY: 660 });
   const [anchor, setAnchor] = useState<WorldPoint | null>(null);
@@ -37,8 +38,15 @@ export function RangeDemo() {
     if (!scene || version === 0) return null;
     const start = performance.now();
     const ids = mode === 'intersects' ? scene.search(selection) : scene.searchContained(selection);
-    return { ids, elapsed: performance.now() - start };
+    const elapsed = performance.now() - start;
+    // SearchContained prunes with the same intersect test, so one trace serves both.
+    const trace = scene.searchTrace(selection);
+    let opened = 0;
+    for (const n of trace) if (n.outcome !== 'skipped') opened++;
+    return { ids, elapsed, trace, opened, skipped: trace.length - opened };
   }, [scene, version, selection, mode]);
+
+  const nodeCount = useMemo(() => (scene && version ? scene.stats().nodeCount : 0), [scene, version]);
 
   const nodes = useMemo(() => (scene && showNodes && version ? scene.nodes() : []), [scene, showNodes, version]);
 
@@ -58,12 +66,13 @@ export function RangeDemo() {
     (ctx: CanvasRenderingContext2D, scale: number) => {
       drawItems(ctx, items, scale, 'rgba(148, 163, 184, 0.45)');
       if (showNodes) drawNodes(ctx, nodes, scale, 0.5);
+      if (showTrace && result) drawSearchTrace(ctx, result.trace, scale);
       if (result) drawSelected(ctx, items, result.ids, scale, mode === 'intersects' ? '#f472b6' : '#a3e635');
       ctx.fillStyle = 'rgba(56, 189, 248, 0.08)';
       ctx.fillRect(selection.minX, selection.minY, selection.maxX - selection.minX, selection.maxY - selection.minY);
       strokeRect(ctx, selection, scale, '#38bdf8', true);
     },
-    [items, nodes, result, selection, showNodes, mode],
+    [items, nodes, result, selection, showNodes, showTrace, mode],
   );
 
   return (
@@ -80,7 +89,7 @@ export function RangeDemo() {
           onPointerUp={() => setAnchor(null)}
         />
       }
-      hint="Drag a window. Search() returns everything that touches it; SearchContained() only what lies fully inside."
+      hint="Drag a window. Search() returns everything that touches it; SearchContained() only what lies fully inside. A node whose box misses the window is skipped with everything under it."
       controls={
         <>
           <Panel title="Query">
@@ -97,9 +106,28 @@ export function RangeDemo() {
               items={[
                 ['Matches', result ? int(result.ids.length) : '…'],
                 ['Query time', result ? ms(result.elapsed) : '…'],
+                ['Nodes opened', result ? `${int(result.opened)} of ${int(nodeCount)}` : '…'],
+                ['Nodes skipped', result ? int(result.skipped) : '…'],
               ]}
             />
-            <Toggle label="Show tree nodes" checked={showNodes} onChange={setShowNodes} />
+            <Toggle label="Show which nodes the search opens" checked={showTrace} onChange={setShowTrace} />
+            {showTrace && (
+              <div className="legend">
+                <span>
+                  <i style={{ background: TRACE_COLORS.hits }} />
+                  opened, has matches
+                </span>
+                <span>
+                  <i style={{ background: TRACE_COLORS.visited }} />
+                  opened
+                </span>
+                <span>
+                  <i className="dashed" style={{ borderColor: TRACE_COLORS.skipped }} />
+                  skipped: box misses the window
+                </span>
+              </div>
+            )}
+            <Toggle label="Show all tree nodes" checked={showNodes} onChange={setShowNodes} />
           </Panel>
           <Panel title="Dataset">
             <Segmented

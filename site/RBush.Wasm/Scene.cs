@@ -3,7 +3,7 @@ using RBush;
 
 namespace RBush.Wasm;
 
-internal sealed class Scene(int maxEntries)
+internal sealed partial class Scene(int maxEntries)
 {
 	private readonly RBush<Box> _tree = new(maxEntries);
 	private readonly Dictionary<int, Box> _boxes = [];

@@ -2,6 +2,7 @@ import type { ComponentType } from 'react';
 import { CollisionDemo } from './CollisionDemo';
 import { KnnDemo } from './KnnDemo';
 import { RangeDemo } from './RangeDemo';
+import { SweepDemo } from './SweepDemo';
 import { TreeDemo } from './TreeDemo';
 
 export interface Demo {
@@ -24,7 +25,9 @@ tree.BulkLoad(boxes);   // fast, well-packed
 // or grow it one item at a time
 foreach (var box in boxes) tree.Insert(box);
 
-var root = tree.Root;   // Node: Envelope, Height, Children`,
+var root = tree.Root;   // Node: Envelope, Height, Children, Items
+
+RBushStats stats = tree.GetStats();  // height, nodes, leaves, fill ratio`,
     Component: TreeDemo,
   },
   {
@@ -72,5 +75,18 @@ foreach (var body in bodies)
     foreach (var other in tree.Search(body.Envelope))
         if (other != body) Collide(body, other);`,
     Component: CollisionDemo,
+  },
+  {
+    id: 'tuning',
+    title: 'Tuning maxEntries',
+    summary:
+      'maxEntries sets how many entries a node holds before it splits. Sweep it over the same data to see the trade-off between tree height, build time and search time.',
+    code: `// maxEntries is the only tuning knob; the default is 9.
+var tree = new RBush<Box>(maxEntries: 16);
+tree.BulkLoad(boxes);
+
+Console.WriteLine(tree.MaxEntries);         // 16
+Console.WriteLine(tree.GetStats().Height);`,
+    Component: SweepDemo,
   },
 ];
