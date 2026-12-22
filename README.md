@@ -197,14 +197,13 @@ An item's `Envelope` must not change while the item is in the tree. To move an i
 
 ## Credit
 
-This code was adapted from a Javascript library called [RBush](https://github.com/mourner/rbush). The only
-changes made were to adapt coding styles and preferences. 
+This code was adapted from a Javascript library called [RBush](https://github.com/mourner/rbush). 
 
 ## Algorithms Used
 
 * single insertion: non-recursive R-tree insertion with overlap minimizing split routine from R\*-tree (split is very effective in JS, while other R\*-tree modifications like reinsertion on overflow and overlap minimizing subtree search are too slow and not worth it)
 * single deletion: non-recursive R-tree deletion using depth-first tree traversal with free-at-empty strategy (entries in underflowed nodes are not reinserted, instead underflowed nodes are kept in the tree and deleted only when empty, which is a good compromise of query vs removal performance)
-* bulk loading: OMT algorithm (Overlap Minimizing Top-down Bulk Loading) combined with Floyd–Rivest selection algorithm
+* bulk loading: OMT algorithm (Overlap Minimizing Top-down Bulk Loading) combined with Floydâ€“Rivest selection algorithm
 * bulk insertion: STLT algorithm (Small-Tree-Large-Tree)
 * search: standard non-recursive R-tree search
 
