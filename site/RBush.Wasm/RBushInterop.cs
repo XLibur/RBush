@@ -93,4 +93,25 @@ internal static partial class RBushInterop
 	[JSExport]
 	internal static double[] CompareSearch(int handle, double[] flatQueries) =>
 		s_scenes[handle].CompareSearch(flatQueries);
+
+	[JSExport]
+	internal static double[] SearchTrace(int handle, double minX, double minY, double maxX, double maxY) =>
+		s_scenes[handle].SearchTrace(new Envelope(minX, minY, maxX, maxY));
+
+	[JSExport]
+	internal static double[] KnnTrace(int handle, int k, double x, double y, double maxDistance) =>
+		s_scenes[handle].KnnTrace(k, x, y, maxDistance);
+
+	[JSExport]
+	internal static double[] Stats(int handle) => s_scenes[handle].Stats();
+
+	[JSExport]
+	internal static int[] LeafFill(int handle) => s_scenes[handle].LeafFill();
+
+	[JSExport]
+	internal static double[] Overlap(int handle) => s_scenes[handle].Overlap();
+
+	[JSExport]
+	internal static double[] Sweep(double[] flatItems, int[] maxEntries, double[] flatQueries) =>
+		Scene.Sweep(flatItems, maxEntries, flatQueries);
 }

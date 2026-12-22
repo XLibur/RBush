@@ -19,6 +19,12 @@ interface RBushInterop {
   CollidingPairs(handle: number): Ids;
   Nodes(handle: number): ArrayLike<number>;
   CompareSearch(handle: number, flatQueries: Float64Array): ArrayLike<number>;
+  SearchTrace(handle: number, minX: number, minY: number, maxX: number, maxY: number): ArrayLike<number>;
+  KnnTrace(handle: number, k: number, x: number, y: number, maxDistance: number): ArrayLike<number>;
+  Stats(handle: number): ArrayLike<number>;
+  LeafFill(handle: number): ArrayLike<number>;
+  Overlap(handle: number): ArrayLike<number>;
+  Sweep(flatItems: Float64Array, maxEntries: Int32Array, flatQueries: Float64Array): ArrayLike<number>;
 }
 
 export interface Rect {
@@ -37,6 +43,47 @@ export interface SearchComparison {
   scanMs: number;
   hits: number;
 }
+
+/** How a Search() treated a node: never opened, opened, or opened and found items in. */
+export type SearchOutcome = 'skipped' | 'visited' | 'hits';
+
+export interface TracedNode extends TreeNode {
+  outcome: SearchOutcome;
+}
+
+/** One step of the best-first Knn walk, or a node still queued when it stopped. */
+export interface KnnStep extends TreeNode {
+  kind: 'expanded' | 'found' | 'queued';
+  distance: number;
+}
+
+export interface TreeStats {
+  count: number;
+  height: number;
+  nodeCount: number;
+  leafCount: number;
+  maxEntries: number;
+  fillRatio: number;
+}
+
+/** Overlap between sibling nodes at one height (1 = leaves). */
+export interface LevelOverlap {
+  height: number;
+  overlapArea: number;
+  nodeArea: number;
+}
+
+export interface SweepPoint {
+  maxEntries: number;
+  bulkLoadMs: number;
+  insertMs: number;
+  searchMs: number;
+  height: number;
+  nodeCount: number;
+}
+
+const OUTCOMES: readonly SearchOutcome[] = ['skipped', 'visited', 'hits'];
+const KNN_KINDS: readonly KnnStep['kind'][] = ['expanded', 'found', 'queued'];
 
 let booting: Promise<RBushInterop> | undefined;
 
@@ -132,5 +179,77 @@ export class Scene {
   compareSearch(flatQueries: Float64Array): SearchComparison {
     const [treeMs, scanMs, hits] = Array.from(this.#api.CompareSearch(this.#handle, flatQueries));
     return { treeMs, scanMs, hits };
+  }
+
+  /** Every node a Search(r) looks at, with what it did with it. */
+  searchTrace(r: Rect): TracedNode[] {
+    const flat = this.#api.SearchTrace(this.#handle, r.minX, r.minY, r.maxX, r.maxY);
+    const nodes: TracedNode[] = [];
+    for (let i = 0; i < flat.length; i += 6) {
+      nodes.push({
+        outcome: OUTCOMES[flat[i]],
+        height: flat[i + 1],
+        minX: flat[i + 2],
+        minY: flat[i + 3],
+        maxX: flat[i + 4],
+        maxY: flat[i + 5],
+      });
+    }
+    return nodes;
+  }
+
+  /** The best-first Knn walk, step by step. `maxDistance` of 0 means unbounded. */
+  knnTrace(k: number, x: number, y: number, maxDistance: number): KnnStep[] {
+    const flat = this.#api.KnnTrace(this.#handle, k, x, y, maxDistance);
+    const steps: KnnStep[] = [];
+    for (let i = 0; i < flat.length; i += 7) {
+      steps.push({
+        kind: KNN_KINDS[flat[i]],
+        height: flat[i + 1],
+        minX: flat[i + 2],
+        minY: flat[i + 3],
+        maxX: flat[i + 4],
+        maxY: flat[i + 5],
+        distance: flat[i + 6],
+      });
+    }
+    return steps;
+  }
+
+  stats(): TreeStats {
+    const [count, height, nodeCount, leafCount, maxEntries, fillRatio] = Array.from(this.#api.Stats(this.#handle));
+    return { count, height, nodeCount, leafCount, maxEntries, fillRatio };
+  }
+
+  /** `result[n]` is the number of leaves holding n items. */
+  leafFill(): number[] {
+    return Array.from(this.#api.LeafFill(this.#handle));
+  }
+
+  /** Sibling overlap per level, from just below the root down to the leaves. */
+  overlap(): LevelOverlap[] {
+    const flat = this.#api.Overlap(this.#handle);
+    const levels: LevelOverlap[] = [];
+    for (let i = 0; i < flat.length; i += 3) {
+      levels.push({ height: flat[i], overlapArea: flat[i + 1], nodeArea: flat[i + 2] });
+    }
+    return levels;
+  }
+
+  /** Builds `flatItems` into one tree per maxEntries value, timing build and search inside .NET. */
+  sweep(flatItems: Float64Array, maxEntries: number[], flatQueries: Float64Array): SweepPoint[] {
+    const flat = this.#api.Sweep(flatItems, Int32Array.from(maxEntries), flatQueries);
+    const points: SweepPoint[] = [];
+    for (let i = 0; i < flat.length; i += 6) {
+      points.push({
+        maxEntries: flat[i],
+        bulkLoadMs: flat[i + 1],
+        insertMs: flat[i + 2],
+        searchMs: flat[i + 3],
+        height: flat[i + 4],
+        nodeCount: flat[i + 5],
+      });
+    }
+    return points;
   }
 }
