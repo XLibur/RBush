@@ -3,9 +3,12 @@
 ## Contents
 
 - [Unreleased](#unreleased)
+- [v6.0.0](#v600---2026-12-23)
 - [v5.0.0](#v500---2026-10-31)
 
 ## Unreleased
+
+## v6.0.0 - 2026-12-23
 
 ### 💥 Breaking Changes
 
